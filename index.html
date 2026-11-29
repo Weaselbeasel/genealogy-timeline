@@ -94,6 +94,9 @@ input[type=color]{width:34px;height:28px;padding:1px;border:1px solid var(--line
 .row-btn.on{background:var(--accent-soft)}
 .row-btn .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row-btn .ct{font:11px var(--font-mono);color:var(--faint);font-variant-numeric:tabular-nums}
+.crow{display:flex;align-items:center;gap:2px}.cpen{flex:none;width:26px;height:26px;opacity:.55;font-size:14px}.crow:hover .cpen,.cpen:focus-visible{opacity:1}
+.cedit{display:flex;flex-direction:column;gap:6px;padding:6px;border:1px solid var(--line,var(--faint));border-radius:8px;background:var(--panel2)}
+.btn.danger{background:#b3402e;color:#fff;border-color:#b3402e}
 .row-btn small{color:var(--faint)}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--c,var(--faint));flex:none}
 .chips{display:flex;flex-wrap:wrap;gap:5px}
@@ -109,6 +112,10 @@ input[type=color]{width:34px;height:28px;padding:1px;border:1px solid var(--line
 .legend i.b{border-color:var(--blood)} .legend i.g{border-color:var(--legal)}
 .legend i.s{border-top-style:dashed;border-color:var(--spouse)} .legend i.l{border-top-style:dashed;border-color:var(--link)}
 .legend i.a{border-top-style:dashed;border-color:var(--faint)}
+.lg{display:flex;align-items:center;gap:8px}.lg svg{flex:none;width:34px;height:8px;overflow:visible}.lg .nm{flex:1;min-width:0}
+.lg .icon{flex:none;width:24px;height:20px;min-height:0;padding:0;font-size:13px;line-height:1;opacity:.55}.lg:hover .icon,.lg .icon:focus-visible{opacity:1}
+.lgedit{display:flex;align-items:center;gap:6px;padding:2px 0 6px 0}.lgedit input[type=color]{flex:none}.lgedit .btn{flex:none}.lgedit select{flex:1;min-width:0}
+.legend i.d{border-top:0;height:2.5px;background:repeating-linear-gradient(90deg,var(--edge) 0 10px,transparent 10px 14px)}
 
 .toolbar{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line)}
 .toolbar .sp{flex:1}
@@ -127,6 +134,7 @@ input[type=color]{width:34px;height:28px;padding:1px;border:1px solid var(--line
 .edge.spouse{stroke:var(--spouse);stroke-dasharray:5 4}
 .edge.link{stroke:var(--link);stroke-dasharray:2 4}
 .edge.anc{stroke:var(--faint);stroke-dasharray:9 3 2 3}
+.edge.desc{stroke-dasharray:13 5}
 .edge.x{stroke-width:1.3;opacity:.9}
 .edge.hl{stroke:var(--accent);stroke-width:3;opacity:1}
 .edge.dim{opacity:.18}
@@ -202,6 +210,7 @@ input[type=color]{width:34px;height:28px;padding:1px;border:1px solid var(--line
 .note{font-size:12px;color:var(--muted)}
 .warn{font-size:12px;color:var(--warn)}
 .cn{display:flex;align-items:center;gap:6px;min-width:0}
+.relsel{flex:none;width:auto;max-width:136px;padding:2px 4px;font-size:12px}
 .cn .ct{flex:none;font-size:11px;color:var(--faint);min-width:78px}
 .cn a{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;color:var(--ink);text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
 .cn a:hover{text-decoration-color:var(--accent)}
@@ -265,14 +274,7 @@ input[type=color]{width:34px;height:28px;padding:1px;border:1px solid var(--line
         <div class="sec" id="secTags"></div>
         <div class="sec">
           <h2>Line colours</h2>
-          <div class="legend">
-            <span><i></i>Parent to child</span>
-            <span><i class="g"></i>Legal line</span>
-            <span><i class="b"></i>Blood line</span>
-            <span><i class="s"></i>Spouse</span>
-            <span><i class="l"></i>Other link</span>
-            <span><i class="a"></i>Parent of a married-in person</span>
-          </div>
+          <div class="legend" id="legend"></div>
         </div>
       </div>
     </aside>
@@ -414,7 +416,7 @@ function migrate(d){
   return d;
 }
 function normalize(d){ migrate(d);
-  d.nodes=d.nodes||[]; d.edges=d.edges||[]; d.events=d.events||[]; d.tags=d.tags||[]; d.circles=d.circles||[]; d.lanes=d.lanes||[]; d.collapsed=d.collapsed||[];
+  d.nodes=d.nodes||[]; d.edges=d.edges||[]; d.events=d.events||[]; d.tags=d.tags||[]; d.circles=d.circles||[]; d.lanes=d.lanes||[]; d.collapsed=d.collapsed||[]; d.lineStyles=(d.lineStyles&&typeof d.lineStyles==='object')?d.lineStyles:{};
   const fix=o=>{ o.tags=o.tags||[]; o.circles=o.circles||[]; o.notes=o.notes||''; o.color=o.color||''; o.lane=o.lane||'';
     if(o.s===undefined) o.s=null; if(o.e===undefined) o.e=null; o.sEst=!!o.sEst; o.eEst=!!o.eEst; };
   d.nodes.forEach(n=>{ n.kind=n.kind||'individual'; fix(n); });
@@ -456,6 +458,8 @@ function reindex(){
   const take=(e,p,c)=>{ M.par.set(c,p); M.treeEdge.add(e.id); M.treeType.set(c,e.type); (M.kids.get(p)||M.kids.set(p,[]).get(p)).push(c); };
   /* 1. Blood parents first. */
   S.edges.forEach(e=>{ if(valid(e)&&e.type==='child'&&canAdopt(e.a,e.b)) take(e,e.a,e.b); });
+  /* A descendant (some generations down, not necessarily a child) hangs under their ancestor the same way. */
+  S.edges.forEach(e=>{ if(valid(e)&&e.type==='descendant'&&canAdopt(e.a,e.b)) take(e,e.a,e.b); });
   /* 2. Anyone still parentless who is tied to the tree by a spouse or other link hangs beside that person, so in-laws
         sit next to their partner instead of floating off as a separate root. Repeats until nothing more can attach. */
   const attach=needAnchorParent=>{ let any=true,guard=0;
@@ -473,17 +477,17 @@ function reindex(){
         siblings fan out from them as earlier generations, instead of floating as a second root. */
   const rootOf=id=>{ let x=id,g=0; while(M.par.has(x)&&g++<900) x=M.par.get(x); return x; };
   const szMemo=new Map(); const sz=id=>{ if(szMemo.has(id)) return szMemo.get(id); let c=1; (M.kids.get(id)||[]).forEach(k=>{ c+=sz(k); }); szMemo.set(id,c); return c; };
-  const revT=ty=>(ty==='child'||ty==='legal')?'reverse':ty;
+  const revT=ty=>(ty==='child'||ty==='legal'||ty==='descendant')?'reverse':ty;
   const reroot=(e,X,Y)=>{
     const path=[X]; let x=X,g=0; while(M.par.has(x)&&g++<900){ x=M.par.get(x); path.push(x); }
     const old=path.map(n=>M.treeType.get(n));
     for(let i=0;i<path.length-1;i++){ const k=M.kids.get(path[i+1]); if(k){ const j=k.indexOf(path[i]); if(j>=0) k.splice(j,1); } }
     for(let i=1;i<path.length;i++){ M.par.set(path[i],path[i-1]); M.treeType.set(path[i],revT(old[i-1]));
       const k=M.kids.get(path[i-1])||M.kids.set(path[i-1],[]).get(path[i-1]); k.unshift(path[i]); }
-    M.par.set(X,Y); M.treeType.set(X,e.type==='legal'?(X===e.b?'legal':'reverse'):e.type); M.treeEdge.add(e.id);
+    M.par.set(X,Y); M.treeType.set(X,(e.type==='legal'||e.type==='descendant')?(X===e.b?e.type:'reverse'):e.type); M.treeEdge.add(e.id);
     (M.kids.get(Y)||M.kids.set(Y,[]).get(Y)).push(X); szMemo.clear();
   };
-  const joiners=S.edges.filter(e=>valid(e)&&(e.type==='spouse'||e.type==='link'||e.type==='legal'));
+  const joiners=S.edges.filter(e=>valid(e)&&(e.type==='spouse'||e.type==='link'||e.type==='legal'||e.type==='descendant'));
   for(let pass=0;pass<2;pass++){
     for(let guard=0;guard<60;guard++){
       szMemo.clear(); const rs=S.nodes.filter(n=>!M.par.has(n.id)); if(rs.length<2) break;
@@ -499,8 +503,9 @@ const ancestors=id=>{ const out=[]; let p=M.par.get(id),g=0; while(p&&g++<200){ 
 const dcMemo=new Map();
 function descCount(id){ if(dcMemo.has(id)) return dcMemo.get(id); let c=0; (M.kids.get(id)||[]).forEach(k=>{ c+=1+descCount(k); }); dcMemo.set(id,c); return c; }
 const colorOf=it=>it.color||(it.circles&&it.circles.length&&M.circles.get(it.circles[0])?M.circles.get(it.circles[0]).color:(it.id&&it.id.indexOf('ev')===0?'var(--accent)':'var(--faint)'));
-const ctxOf=n=>{ const p=M.par.get(n.id); if(!p) return 'top of a tree'; const ty=M.treeType.get(n.id); return (ty==='spouse'?'spouse of ':ty==='link'?'linked to ':ty==='reverse'?'parent of ':'child of ')+M.nodes.get(p).name; };
-const genOf=id=>{ let n=0,x=id,g=0; while(M.par.has(x)&&g++<500){ const ty=M.treeType.get(x); if(ty==='child'||ty==='legal') n++; else if(ty==='reverse') n--; x=M.par.get(x); } return n; };
+const ctxOf=n=>{ const p=M.par.get(n.id); if(!p) return 'top of a tree'; const ty=M.treeType.get(n.id); return (ty==='spouse'?'spouse of ':ty==='link'?'linked to ':ty==='descendant'?'descendant of ':ty==='reverse'?'parent of ':'child of ')+M.nodes.get(p).name; };
+const hasGen=n=>n&&typeof n.gen==='number'&&isFinite(n.gen);
+const genOf=(id,skipSelf)=>{ let n=0,x=id,g=0; for(;;){ const nd=M.nodes.get(x); if(!(skipSelf&&x===id)&&hasGen(nd)) return nd.gen+n; if(!M.par.has(x)||g++>500) return n; const ty=M.treeType.get(x); if(ty==='child'||ty==='legal'||ty==='descendant') n++; else if(ty==='reverse') n--; x=M.par.get(x); } };
 
 /* ---------- Filters ---------- */
 const filtersOn=()=>!!(UI.q||UI.fTag||UI.fCircle);
@@ -530,13 +535,14 @@ function setDensity(k){ DS=DENS[k]||DENS.comfortable; H=DS.H; ROW=DS.ROW; GAPX=D
 const nodeW=n=>{ const a=Math.min((n.name||'').length,26)*DS.chw+DS.tx+13; const b=DS.sub&&n.s!=null?spanText(n).length*5.8+30:0; return Math.round(Math.max(DS.minW,a,b)); };
 const trunc=(t,n)=>t.length>n?t.slice(0,n-1)+'…':t;
 let L=null;
-const colDelta=id=>{ const ty=M.treeType.get(id); return (ty==='child'||ty==='legal')?1:ty==='reverse'?-1:0; };
+const colDelta=id=>{ const ty=M.treeType.get(id); return (ty==='child'||ty==='legal'||ty==='descendant')?1:ty==='reverse'?-1:0; };
 function layout(){
   const forced=forceOpen(); const gen=UI.cols==='gen'; const pos=new Map(), vis=[]; let y=0;
   /* Pass 1: decide each visible node's column and how its children group. In generation mode a married-in person's own
      family (rev) sits one column to the left, spouses and links (same) share the column, children (cen) go one right. */
   function build(n,col){
-    const all=M.kids.get(n.id)||[]; const o={n:n,d:col,w:nodeW(n),y:0,x:0,has:all.length>0,col:false,rev:[],cen:[],same:[]};
+    const all=M.kids.get(n.id)||[]; if(gen&&hasGen(n)) col=n.gen;
+    const o={n:n,d:col,w:nodeW(n),y:0,x:0,has:all.length>0,col:false,rev:[],cen:[],same:[]};
     pos.set(n.id,o); vis.push(o);
     if(!o.has||(COL.has(n.id)&&!forced.has(n.id))){ o.col=o.has; return o; }
     all.forEach(k=>{ const kn=M.nodes.get(k);
@@ -617,7 +623,7 @@ function drawTree(){
     if(!M.treeEdge.has(e.id)) return;
     const pf=M.par.get(e.b)===e.a, a=L.pos.get(pf?e.a:e.b), b=L.pos.get(pf?e.b:e.a); if(!a||!b||a.col) return;
     const ty=M.treeType.get(pf?e.b:e.a);
-    const cls=['edge']; if(ty==='spouse') cls.push('spouse'); if(ty==='link') cls.push('link'); if(ty==='reverse') cls.push('anc'); if(e.lineage) cls.push(e.lineage);
+    const cls=['edge']; if(ty==='child'||ty==='legal'&&!e.lineage) cls.push('pc'); if(ty==='spouse') cls.push('spouse'); if(ty==='link') cls.push('link'); if(ty==='reverse') cls.push('anc'); if(ty==='descendant') cls.push('desc'); if(e.lineage) cls.push(e.lineage);
     if(selPath.has(e.a)&&selPath.has(e.b)) cls.push('hl');
     if(f&&!(itemMatches(a.n)||itemMatches(b.n))) cls.push('dim');
     eh+='<path class="'+cls.join(' ')+'" d="'+(b.d>a.d?treePath(a,b):b.d<a.d?crossPath(a,b):samePath(a,b))+'"/>';
@@ -626,7 +632,7 @@ function drawTree(){
     if(M.treeEdge.has(e.id)||!M.nodes.has(e.a)||!M.nodes.has(e.b)) return;
     const ia=visAnc(e.a), ib=visAnc(e.b); if(!ia||!ib||ia===ib) return;
     const a=L.pos.get(ia), b=L.pos.get(ib);
-    const cls=['edge','x',e.type==='child'?'':e.type]; if(e.lineage) cls.push(e.lineage);
+    const cls=['edge','x',e.type==='child'?'pc':(e.type==='descendant'?'desc':e.type)]; if(e.lineage) cls.push(e.lineage);
     eh+='<path class="'+cls.join(' ')+'" d="'+crossPath(a,b)+'"/>';
   });
   $('#gEdges').innerHTML=eh;
@@ -852,12 +858,35 @@ function select(kind,id,reveal){
 /* ---------- Rail ---------- */
 const TAGPAL=['#2a9d8f','#c8553d','#4a7fd0','#b98a12','#8c5bc2','#5b9a3c','#c2407f','#d9622b'];
 function catColor(c){ let h=0; for(const ch of (c||'')) h=(h*31+ch.charCodeAt(0))>>>0; return TAGPAL[h%TAGPAL.length]; }
+const LINES=[['pc','Parent to child','var(--edge)','#9fb2bc','none',1.5],['legal','Legal line','var(--legal)','#2f9e44','none',2.4],['blood','Blood line','var(--blood)','#2f8fd8','none',2.4],['spouse','Spouse','var(--spouse)','#c0507f','5 4',1.5],['desc','Descendant (generations skipped)','var(--edge)','#9fb2bc','13 5',1.5],['link','Other link','var(--link)','#7a8b96','2 4',1.5],['anc','Parent of a married-in person','var(--faint)','#9aa8b0','9 3 2 3',1.5]];
+const DASHES={solid:'none',dashed:'8 5',dotted:'1.5 5',dashdot:'9 3 2 3',long:'14 6'};
+const hexOk=v=>typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v);
+function applyLineStyles(){
+  let css=''; LINES.forEach(l=>{ const o=S.lineStyles[l[0]]; if(!o) return; let r='';
+    if(hexOk(o.color)) r+='stroke:'+o.color+';'; if(o.dash&&DASHES[o.dash]) r+='stroke-dasharray:'+DASHES[o.dash]+';';
+    if(r) css+=hexOk(o.color)&&r.indexOf('stroke:')===0?'.edge.'+l[0]+':not(.hl){'+r+'}':'.edge.'+l[0]+'{'+r+'}'; });
+  let st=document.getElementById('lineStyleCss'); if(!st){ st=document.createElement('style'); st.id='lineStyleCss'; document.head.appendChild(st); } st.textContent=css;
+}
+function renderLegend(){
+  $('#legend').innerHTML=LINES.map(l=>{ const o=S.lineStyles[l[0]]||{}; const col=hexOk(o.color)?o.color:l[2]; const da=o.dash&&DASHES[o.dash]?DASHES[o.dash]:l[4];
+    let h='<span class="lg"><svg viewBox="0 0 34 8" aria-hidden="true"><line x1="1" y1="4" x2="33" y2="4" style="stroke:'+col+';stroke-width:'+l[5]+';stroke-dasharray:'+da+';stroke-linecap:round"/></svg><span class="nm">'+l[1]+'</span><button class="icon" data-act="edit-line" data-id="'+l[0]+'" aria-label="Edit '+l[1]+' line" title="Change colour and style">&#9998;</button></span>';
+    if(UI.editLine===l[0]) h+='<div class="lgedit"><input type="color" data-lcol="'+l[0]+'" value="'+(hexOk(o.color)?o.color:l[3])+'" aria-label="Line colour"><select data-ldash="'+l[0]+'" aria-label="Line style">'+[['','Default style'],['solid','Solid'],['dashed','Dashed'],['dotted','Dotted'],['dashdot','Dash-dot'],['long','Long dash']].map(d=>'<option value="'+d[0]+'"'+((o.dash||'')===d[0]?' selected':'')+'>'+d[1]+'</option>').join('')+'</select><button class="btn sm ghost" data-act="reset-line" data-id="'+l[0]+'">Reset</button></div>';
+    return h; }).join('');
+}
 function renderRail(){
   const dated=S.nodes.filter(n=>n.s!=null).length;
   $('#stats').innerHTML='<div><b>'+S.nodes.length+'</b><span>people</span></div><div><b>'+dated+'</b><span>dated</span></div><div><b>'+S.events.length+'</b><span>events</span></div>';
   const cnt=(key,id)=>S.nodes.filter(n=>n[key].includes(id)).length+S.events.filter(n=>n[key].includes(id)).length;
+  /* A tag nobody uses any more is simply removed. */
+  const used=new Set(); S.nodes.concat(S.events).forEach(x=>(x.tags||[]).forEach(t=>used.add(t)));
+  if(S.tags.some(t=>!used.has(t.id))){ S.tags.filter(t=>!used.has(t.id)).forEach(t=>{ M.tags.delete(t.id); if(UI.fTag===t.id) UI.fTag=null; }); S.tags=S.tags.filter(t=>used.has(t.id)); save(); }
   let h='<h2>Circles</h2>';
-  h+=S.circles.length?'<div class="res" style="max-height:none">'+S.circles.map(c=>'<button class="row-btn'+(UI.fCircle===c.id?' on':'')+'" data-act="f-circle" data-id="'+c.id+'"><i class="dot" style="--c:'+esc(c.color)+'"></i><span class="nm">'+esc(c.name)+'</span><span class="ct">'+cnt('circles',c.id)+'</span></button>').join('')+'</div>':'<div class="note">No circles yet.</div>';
+  const cRow=c=>{
+    if(UI.editCircle===c.id){ const n=cnt('circles',c.id); return '<div class="cedit"><div class="row"><input type="color" class="cc-col" data-cid="'+c.id+'" value="'+(/^#[0-9a-f]{6}$/i.test(c.color)?c.color:'#5b8a9a')+'" aria-label="Circle colour"><input type="text" class="cc-name" data-cid="'+c.id+'" value="'+esc(c.name)+'" aria-label="Circle name" style="flex:1;min-width:0"></div><div class="row">'
+      +(UI.delCircle===c.id?'<button class="btn sm danger" data-act="del-circle" data-id="'+c.id+'">Delete'+(n?' (removes from '+n+')':'')+' — confirm</button>':'<button class="btn sm ghost" data-act="del-circle" data-id="'+c.id+'">Delete</button>')
+      +'<button class="btn sm" data-act="done-circle" style="margin-left:auto">Done</button></div></div>'; }
+    return '<div class="crow"><button class="row-btn'+(UI.fCircle===c.id?' on':'')+'" data-act="f-circle" data-id="'+c.id+'"><i class="dot" style="--c:'+esc(c.color)+'"></i><span class="nm">'+esc(c.name)+'</span><span class="ct">'+cnt('circles',c.id)+'</span></button><button class="icon cpen" data-act="edit-circle" data-id="'+c.id+'" aria-label="Rename or delete '+esc(c.name)+'" title="Rename, recolour or delete">&#9998;</button></div>'; };
+  h+=S.circles.length?'<div class="res" style="max-height:none">'+S.circles.map(cRow).join('')+'</div>':'<div class="note">No circles yet.</div>';
   h+='<div class="row"><input type="text" id="newCircle" placeholder="New circle" aria-label="New circle name" style="flex:1"><button class="btn sm" data-act="add-circle">Add</button></div>';
   $('#secCircles').innerHTML=h;
   const cats={}; S.tags.forEach(t=>{ (cats[t.cat||'Other']=cats[t.cat||'Other']||[]).push(t); });
@@ -865,7 +894,7 @@ function renderRail(){
   Object.keys(cats).forEach(c=>{ th+='<div class="cat">'+esc(c)+'</div><div class="chips">'+cats[c].map(t=>'<button class="chip'+(UI.fTag===t.id?' on':'')+'" style="--tc:'+catColor(t.cat)+'" data-act="f-tag" data-id="'+t.id+'"><i></i>'+esc(t.name)+' <span class="ct">'+cnt('tags',t.id)+'</span></button>').join('')+'</div>'; });
   if(!S.tags.length) th+='<div class="note">Tags you add to a person show up here.</div>';
   if(filtersOn()) th+='<button class="btn sm" data-act="clear-filters">Clear search and filters</button>';
-  $('#secTags').innerHTML=th;
+  $('#secTags').innerHTML=th; renderLegend();
   renderResults();
 }
 function renderResults(){
@@ -890,17 +919,31 @@ function tagBlock(it){
 function circleBlock(it){
   return '<div class="chips">'+S.circles.map(c=>'<button class="chip'+(it.circles.includes(c.id)?' on':'')+'" style="--tc:'+esc(c.color)+'" data-act="tog-circle" data-id="'+c.id+'" aria-pressed="'+it.circles.includes(c.id)+'"><i></i>'+esc(c.name)+'</button>').join('')+'</div>';
 }
-const REL=(e,self)=>{ const out=e.a===self;
-  if(e.type==='child') return out?'Parent of':'Child of'; if(e.type==='spouse') return 'Spouse of';
-  if(e.type==='legal') return out?'Legal parent of':'Legal child of'; return 'Linked to'; };
+/* One table of relationship types. Each is seen from "me" looking at another person. */
+const RELS=[['child-of','Child of'],['parent-of','Parent of'],['desc-of','Descendant of'],['anc-of','Ancestor of'],['spouse','Spouse of'],['legal','Legal child of'],['legal-parent','Legal parent of'],['link','Linked to']];
+const relOptions=sel=>RELS.map(r=>'<option value="'+r[0]+'"'+(r[0]===sel?' selected':'')+'>'+r[1]+'</option>').join('');
+function relKey(e,self){ const out=e.a===self;
+  if(e.type==='child') return out?'parent-of':'child-of'; if(e.type==='descendant') return out?'anc-of':'desc-of';
+  if(e.type==='legal') return out?'legal-parent':'legal'; if(e.type==='spouse') return 'spouse'; return 'link'; }
+function relEdge(key,me,other){
+  switch(key){
+    case 'child-of': return {a:other,b:me,type:'child'};
+    case 'parent-of': return {a:me,b:other,type:'child'};
+    case 'desc-of': return {a:other,b:me,type:'descendant'};
+    case 'anc-of': return {a:me,b:other,type:'descendant'};
+    case 'spouse': return {a:me,b:other,type:'spouse'};
+    case 'legal': return {a:other,b:me,type:'legal'};
+    case 'legal-parent': return {a:me,b:other,type:'legal'};
+    default: return {a:me,b:other,type:'link'};
+  } }
 function connBlock(n){
   const es=(M.inc.get(n.id)||[]).slice(); const show=es.slice(0,60);
   let h='';
   h+=show.map(e=>{ const o=e.a===n.id?e.b:e.a; const on=M.nodes.get(o); if(!on) return '';
-    return '<div class="cn'+(e.lineage?' line-'+e.lineage:'')+'"><span class="ct">'+REL(e,n.id)+'</span><a data-act="go" data-id="'+o+'">'+esc(on.name)+'</a><button data-act="rm-edge" data-id="'+e.id+'" aria-label="Remove connection">&times;</button></div>'; }).join('');
+    return '<div class="cn'+(e.lineage?' line-'+e.lineage:'')+'"><select class="relsel" data-retype="'+e.id+'" aria-label="Relationship to '+esc(on.name)+'">'+relOptions(relKey(e,n.id))+'</select><a data-act="go" data-id="'+o+'">'+esc(on.name)+'</a><button data-act="rm-edge" data-id="'+e.id+'" aria-label="Remove connection">&times;</button></div>'; }).join('');
   if(es.length>60) h+='<div class="note">and '+(es.length-60)+' more</div>';
   if(!es.length) h+='<div class="note">Not connected to anyone yet.</div>';
-  h+='<div class="row"><select id="cType" aria-label="Relationship"><option value="child-of">Child of</option><option value="parent-of">Parent of</option><option value="spouse">Spouse of</option><option value="legal">Legal child of</option><option value="link">Linked to</option></select>'
+  h+='<div class="row"><select id="cType" aria-label="Relationship">'+relOptions('child-of')+'</select>'
     +'<input type="search" id="cQ" placeholder="Find a person" autocomplete="off" aria-label="Find a person to connect" style="flex:1"></div><div class="res" id="cRes"></div>';
   return h;
 }
@@ -933,6 +976,7 @@ function renderInspInner(){
     +'<input type="text" id="fLane" list="laneList" placeholder="Timeline lane" value="'+esc(it.lane)+'" style="flex:1;min-width:110px" aria-label="Timeline lane"><datalist id="laneList">'+S.lanes.map(l=>'<option value="'+esc(l)+'">').join('')+'</datalist>'
     +'<input type="color" id="fColor" value="'+(/^#[0-9a-f]{6}$/i.test(it.color)?it.color:'#5b8a9a')+'" aria-label="Colour: timeline bar'+(isN?' and tree outline':'')+'">'
     +'<button class="btn sm ghost" id="clrColorBtn" data-act="clr-color" title="Go back to the automatic colour"'+(it.color?'':' hidden')+'>Auto</button></div>'
+    +(isN?'<div class="row" style="align-items:center"><label class="lbl" for="fGen" style="margin:0">Generation</label><input type="number" step="1" id="fGen" style="width:84px" placeholder="'+genOf(it.id,true)+'" value="'+(hasGen(it)?it.gen:'')+'" aria-label="Generation override"><button class="btn sm ghost" data-act="clr-gen"'+(hasGen(it)?'':' hidden')+'>Auto</button></div><div class="note">Type a number to set this person\'s generation by hand. Their children, and everyone below, shift with them. Leave empty for automatic.</div>':'')
     +'<div class="note">'+(isN?'Colours the timeline bar and the outline in the lineage tree.':'Colours the bar on the timeline.')+'</div></div>';
   h+='<div class="sec"><h2>Dates</h2><div class="lbl">Start</div>'+dateRow('s',it.s,it.sEst)+'<div class="lbl">End (leave empty for a single date)</div>'+dateRow('e',it.e,it.eEst)
     +'<div id="dnote">'+dateNote(it)+'</div></div>';
@@ -964,7 +1008,9 @@ $('#insp').addEventListener('input',e=>{
   else if(id==='cQ'){ renderConnResults(e.target.value); }
 });
 $('#insp').addEventListener('change',e=>{
+  if(e.target.dataset&&e.target.dataset.retype){ retype(e.target.dataset.retype,e.target.value); return; }
   const it=curItem(); if(!it) return; const id=e.target.id;
+  if(id==='fGen'){ const v=e.target.value.trim(); if(v===''||!isFinite(+v)) delete it.gen; else it.gen=Math.round(+v); renderInsp(); touched(true); drawTree(); return; }
   if(id==='fKind'){ it.kind=e.target.value; renderInsp(); touched(true); }
   else if(/^[se]-(era|m|est)$/.test(id)) applyDates(it);
   else if(id==='tagIn'){ const t=ensureTag(e.target.value); if(t&&!it.tags.includes(t.id)) it.tags.push(t.id); renderInsp(); touched(true); }
@@ -985,11 +1031,18 @@ function renderConnResults(q){
   el.innerHTML=r.map(n=>'<button class="row-btn" data-act="add-edge" data-id="'+n.id+'"><span class="nm">'+esc(n.name)+'<br><small>'+esc(ctxOf(n))+'</small></span></button>').join('')||'<div class="note">No match.</div>';
 }
 function addEdge(other){
-  const me=UI.sel, t=$('#cType').value; let a=me,b=other,type='link';
-  if(t==='child-of'){ a=other;b=me;type='child'; } else if(t==='parent-of'){ type='child'; } else if(t==='spouse'){ type='spouse'; } else if(t==='legal'){ a=other;b=me;type='legal'; }
-  if(S.edges.some(e=>e.a===a&&e.b===b&&e.type===type)) return;
-  const e={id:uid('e'),a:a,b:b,type:type}; if(type==='legal') e.lineage='legal'; S.edges.push(e);
-  if(type==='child'||type==='spouse'){ COL.delete(a); }
+  const me=UI.sel, r=relEdge($('#cType').value,me,other);
+  if(S.edges.some(e=>e.a===r.a&&e.b===r.b&&e.type===r.type)) return;
+  const e={id:uid('e'),a:r.a,b:r.b,type:r.type}; if(r.type==='legal') e.lineage='legal'; S.edges.push(e);
+  if(r.type!=='link') COL.delete(r.a);
+  renderInsp(); renderCanvas(); save();
+}
+/* Change how an existing connection reads, in place, e.g. Linked to -> Descendant of. */
+function retype(edgeId,key){
+  const e=S.edges.find(x=>x.id===edgeId); if(!e) return; const me=UI.sel; const other=e.a===me?e.b:e.a; const r=relEdge(key,me,other);
+  e.a=r.a; e.b=r.b; e.type=r.type;
+  if(r.type==='legal') e.lineage='legal'; else if(r.type!=='child') delete e.lineage;
+  if(r.type!=='link') COL.delete(r.a);
   renderInsp(); renderCanvas(); save();
 }
 
@@ -1044,7 +1097,7 @@ async function saveFile(name,text){
 function openData(){ $('#dlgText').value=exportText(); $('#dlgMsg').textContent=''; $('#dlg').hidden=false; }
 function loadData(d){
   if(!d||!Array.isArray(d.nodes)||!Array.isArray(d.edges)) throw new Error('This does not look like a Genealogy Timeline Maker export.');
-  S=normalize(d); COL=new Set(S.collapsed); UI.sel=null; UI.kind=null; UI.fTag=null; UI.fCircle=null; UI.q=''; $('#q').value='';
+  S=normalize(d); applyLineStyles(); COL=new Set(S.collapsed); UI.sel=null; UI.kind=null; UI.fTag=null; UI.fCircle=null; UI.q=''; $('#q').value='';
   reindex(); renderAll(); syncView(); initialTree(); save();
 }
 
@@ -1075,9 +1128,17 @@ function act(a,b,e){
     case 'add-event': addEvent(); break;
     case 'add-circle': { const i=$('#newCircle'); const name=(i.value||'').trim(); if(!name) { i.focus(); break; }
       const pal=['#c8553d','#2a9d8f','#4a7fd0','#d9a21b','#8c5bc2','#e07a2f','#5b9a3c','#c2407f']; S.circles.push({id:uid('c'),name:name,color:pal[S.circles.length%pal.length]}); reindex(); renderRail(); renderInsp(); save(); break; }
+    case 'edit-circle': UI.editCircle=b.dataset.id; UI.delCircle=null; renderRail(); { const i=document.querySelector('.cc-name'); if(i){ i.focus(); i.select(); } } break;
+    case 'done-circle': UI.editCircle=null; UI.delCircle=null; renderRail(); renderInsp(); break;
+    case 'del-circle': { const id=b.dataset.id; if(UI.delCircle!==id){ UI.delCircle=id; renderRail(); break; }
+      S.circles=S.circles.filter(c=>c.id!==id); S.nodes.concat(S.events).forEach(x=>{ x.circles=(x.circles||[]).filter(c=>c!==id); });
+      if(UI.fCircle===id) UI.fCircle=null; UI.editCircle=null; UI.delCircle=null; reindex(); renderRail(); renderInsp(); renderCanvas(true); save(); break; }
     case 'tog-circle': { const it=curItem(); if(!it) break; const i=it.circles.indexOf(b.dataset.id); if(i<0) it.circles.push(b.dataset.id); else it.circles.splice(i,1); renderInsp(); renderRail(); renderCanvas(); save(); break; }
     case 'rm-tag': { const it=curItem(); if(!it) break; it.tags=it.tags.filter(t=>t!==b.dataset.id); renderInsp(); renderRail(); save(); break; }
+    case 'clr-gen': { const it=curItem(); if(!it) break; delete it.gen; renderInsp(); touched(true); drawTree(); break; }
     case 'clr-color': { const it=curItem(); if(!it) break; it.color=''; renderInsp(); touched(); break; }
+    case 'edit-line': UI.editLine=UI.editLine===b.dataset.id?null:b.dataset.id; renderLegend(); break;
+    case 'reset-line': delete S.lineStyles[b.dataset.id]; applyLineStyles(); renderLegend(); save(); break;
     case 'rm-edge': S.edges=S.edges.filter(x=>x.id!==b.dataset.id); renderInsp(); renderCanvas(); save(); break;
     case 'add-edge': addEdge(b.dataset.id); break;
     case 'clr': { const it=curItem(); if(!it) break; const k=b.dataset.k; it[k]=null; it[k+'Est']=false; renderInsp(); touched(true); break; }
@@ -1100,6 +1161,11 @@ document.addEventListener('click',e=>{ const b=e.target.closest('[data-act]'); i
 $('#q').addEventListener('input',e=>{ UI.q=e.target.value.trim(); renderRail(); renderCanvas(); });
 function loadPrefs(){ try{ const p=JSON.parse(localStorage.getItem('gtm-prefs-v1')||'null'); if(p){ if(p.cols==='depth'||p.cols==='gen') UI.cols=p.cols; if(DENS[p.dens]) UI.dens=p.dens; if(typeof p.pack==='boolean') UI.pack=p.pack; } }catch(e){} }
 function savePrefs(){ try{ localStorage.setItem('gtm-prefs-v1',JSON.stringify({cols:UI.cols,dens:UI.dens,pack:UI.pack})); }catch(e){} }
+$('#secCircles').addEventListener('input',e=>{ const t=e.target; if(!t.classList.contains('cc-col')) return; const c=S.circles.find(x=>x.id===t.dataset.cid); if(!c) return; c.color=t.value; reindex(); renderCanvas(true); renderInsp(); save(); });
+$('#secCircles').addEventListener('change',e=>{ const t=e.target; if(!t.classList.contains('cc-name')) return; const c=S.circles.find(x=>x.id===t.dataset.cid); if(!c) return; c.name=(t.value||'').trim()||c.name; reindex(); renderRail(); renderInsp(); renderCanvas(true); save(); });
+$('#secCircles').addEventListener('keydown',e=>{ if(e.key==='Enter'&&e.target.classList.contains('cc-name')) e.target.blur(); });
+$('#legend').addEventListener('input',e=>{ const k=e.target.dataset&&e.target.dataset.lcol; if(!k) return; (S.lineStyles[k]=S.lineStyles[k]||{}).color=e.target.value; applyLineStyles(); const sv=document.querySelector('.lg [data-act=edit-line][data-id="'+k+'"]'); const ln=sv&&sv.parentNode.querySelector('line'); if(ln) ln.style.stroke=e.target.value; save(); });
+$('#legend').addEventListener('change',e=>{ const k=e.target.dataset&&e.target.dataset.ldash; if(!k) return; const o=(S.lineStyles[k]=S.lineStyles[k]||{}); if(e.target.value) o.dash=e.target.value; else delete o.dash; applyLineStyles(); renderLegend(); save(); });
 $('#cols').addEventListener('change',e=>{ UI.cols=e.target.value; savePrefs(); drawTree(); fitTree(); });
 $('#dens').addEventListener('change',e=>{ UI.dens=e.target.value; savePrefs(); setDensity(UI.dens); drawTree(); if(UI.kind==='node'&&UI.sel) centerOn(UI.sel); else fitTree(); });
 /* Open the tree down to N levels: everything deeper is folded into its parent, with a +N badge. */
@@ -1113,7 +1179,7 @@ document.addEventListener('keydown',e=>{ if(e.key==='Escape'){ $('#dlg').hidden=
 if(typeof ResizeObserver!=='undefined'){ let t=null; new ResizeObserver(()=>{ clearTimeout(t); t=setTimeout(()=>{ if(UI.view==='timeline') drawGantt(); },60); }).observe($('#canvas')); }
 
 /* ---------- Boot ---------- */
-loadPrefs(); $('#cols').value=UI.cols; $('#dens').value=UI.dens; setDensity(UI.dens); $('#btnPack').classList.toggle('on',UI.pack); $('#btnPack').setAttribute('aria-pressed',UI.pack); $('#btnReset').textContent=RESET_LABEL;
+applyLineStyles(); loadPrefs(); $('#cols').value=UI.cols; $('#dens').value=UI.dens; setDensity(UI.dens); $('#btnPack').classList.toggle('on',UI.pack); $('#btnPack').setAttribute('aria-pressed',UI.pack); $('#btnReset').textContent=RESET_LABEL;
 reindex(); renderAll(); syncView(); initialTree(); fitData();
 setStatus(function(){ try{ return localStorage.getItem(KEY)?'Saved in this browser':(BLANK?'Empty':'Sample data'); }catch(e){ return BLANK?'Empty':'Sample data'; } }());
 window.__gtm={toggleCOL:function(id){ if(COL.has(id)) COL.delete(id); else COL.add(id); },parOf:function(id){return M.par.get(id)},tyOf:function(id){return M.treeType.get(id)},S:function(){return S;},UI:UI,select:select,act:act,drawGantt:drawGantt,drawTree:drawTree,layout:function(){return L;},fromP:fromP,toP:toP,spanText:spanText,syncView:syncView};
