@@ -857,6 +857,16 @@ function centerOn(id,minK){
 }
 /* Switching a group's fold or show-only off keeps the view where the group's first starting person is, not zoomed out to everyone. */
 function centerOnGroup(fid){ const f=fid&&famById(fid), o=f&&f.origins.find(q=>L&&L.pos.has(q)); if(o){ centerOn(o,.8); return true; } return false; }
+/* Highlighting a group brings the group's people on screen: zoom and move so the box around everyone currently showing fits the window.
+   Highlighting already opens the folded branches that hold group members, so they are on the tree by now. Returns how many people it fitted. */
+function fitGroup(fid){
+  const set=L&&M.fam.get(fid); if(!set) return 0;
+  let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9,n=0;
+  set.forEach(id=>{ const o=L.pos.get(id); if(!o) return; n++; x0=Math.min(x0,o.x); y0=Math.min(y0,o.y); x1=Math.max(x1,o.x+o.w); y1=Math.max(y1,o.y+(L.h||40)); });
+  if(!n) return 0;
+  const b=treeBox(), pad=36, k=clamp(Math.min(b.w/(x1-x0+pad*2),b.h/(y1-y0+pad*2),1),.06,1);
+  UI.tree={k:k,x:b.w/2-(x0+x1)/2*k,y:b.h/2-(y0+y1)/2*k}; applyTree(); return n;
+}
 function zoomTree(f,cx,cy){
   const b=treeBox(); cx=cx==null?b.w/2:cx; cy=cy==null?b.h/2:cy; const t=UI.tree, k=clamp(t.k*f,.06,2.5), r=k/t.k;
   UI.tree={k:k,x:cx-(cx-t.x)*r,y:cy-(cy-t.y)*r}; applyTree();
@@ -1547,7 +1557,8 @@ function act(a,b,e){
     case 'line-new': { const l=newLine(); UI.editLine=l.id; applyLineStyles(); renderLegend(); save(); const i=document.querySelector('[data-lname]'); if(i){ i.focus(); i.select(); } break; }
     case 'line-del': { const id=b.dataset.id; if(lineUse()['L'+id]) break; S.lineTypes=S.lineTypes.filter(l=>l.id!==id); UI.editLine=null; applyLineStyles(); renderLegend(); renderInsp(); renderCanvas(true); save(); break; }
     case 'reset-line': delete S.lineStyles[b.dataset.id]; applyLineStyles(); renderLegend(); save(); break;
-    case 'fam-hl': UI.fFam=UI.fFam===b.dataset.id?null:b.dataset.id; renderRail(); renderCanvas(true); break;
+    case 'fam-hl': { UI.fFam=UI.fFam===b.dataset.id?null:b.dataset.id; renderRail(); renderCanvas(true);
+      if(UI.fFam&&UI.view==='tree') fitGroup(UI.fFam); break; }
     case 'fam-col': { const i=S.famCollapsed.indexOf(b.dataset.id); if(i>=0) S.famCollapsed.splice(i,1); else S.famCollapsed.push(b.dataset.id); UI.lastFam=b.dataset.id; drawTree(); if(!centerOnGroup(b.dataset.id)) fitTree(); save(); break; }
     case 'fam-focus': { const on=UI.famFocus!==b.dataset.id; UI.famFocus=on?b.dataset.id:null; UI.lastFam=b.dataset.id; renderRail(); if(UI.view==='timeline'){ drawGantt(); break; } drawTree(); if(on||!centerOnGroup(b.dataset.id)) fitTree(); break; }
     case 'fam-edit': UI.famEdit=b.dataset.id; UI.fdAlong=[]; UI.fdText=''; renderFamDlg(); $('#famDlg').hidden=false; break;

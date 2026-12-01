@@ -1,7 +1,7 @@
 /* The group editor and the group controls. A change in v21 silently killed the editor's listeners; these tests use the real buttons and fields. */
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { start, open, fixture, load } = require('./helpers');
+const { start, open, fixture, load, node, blankData } = require('./helpers');
 
 let env;
 before(async () => { env = await start(); });
@@ -92,5 +92,46 @@ test('selecting a person hidden inside a folded group opens the group and centre
   assert.equal(await p.evaluate(id => !!window.__gtm.layout().pos.get(id), target), true, 'the person is on the tree again');
   const c = await p.evaluate(id => { const o = window.__gtm.layout().pos.get(id), t = window.__gtm.UI.tree, r = document.querySelector('#treeSvg').getBoundingClientRect(); return { dx: Math.round((o.x + o.w / 2) * t.k + t.x - r.width / 2), dy: Math.round(o.y * t.k + t.y - r.height / 2) }; }, target);
   assert.ok(Math.abs(c.dx) < 120 && Math.abs(c.dy) < 160, 'off-centre ' + JSON.stringify(c));
+  assert.deepEqual(p.errs, []);
+});
+
+test('clicking a group in the left panel brings its people on screen, and clicking again leaves the view alone', async () => {
+  const p = await open(env, { w: 1300, h: 800 });
+  await load(p, fixture('bible-current.json'));
+  await p.evaluate(() => window.__gtm.select('node', 'n98', true));
+  await p.click('[data-act=fam-from]'); await p.click('[data-act=fam-done]');
+  const g = (await groups(p)).find(x => x.name === 'Descendants of Jacob');
+  await p.evaluate(() => window.__gtm.act('expand-all', document.body, {}));
+  const where = () => p.evaluate(id => {
+    const a = window.__gtm, t = a.UI.tree, L = a.layout(), r = document.querySelector('#treeSvg').getBoundingClientRect();
+    const boxes = [...a.fam(id)].map(i => L.pos.get(i)).filter(Boolean).map(o => ({ x0: o.x * t.k + t.x, x1: (o.x + o.w) * t.k + t.x, y0: o.y * t.k + t.y, y1: (o.y + L.h) * t.k + t.y }));
+    return { k: +t.k.toFixed(3), t: [Math.round(t.x), Math.round(t.y)], n: boxes.length, W: r.width, H: r.height,
+      inside: boxes.every(b => b.x0 >= -1 && b.x1 <= r.width + 1 && b.y0 >= -1 && b.y1 <= r.height + 1) };
+  }, g.id);
+  // look at a far corner, zoomed in, so the group is nowhere near the screen
+  await p.evaluate(() => { window.__gtm.UI.tree = { k: 1, x: -6000, y: -3000 }; window.__gtm.drawTree(); });
+  const lost = await where(); assert.equal(lost.inside, false, 'set-up: the group starts off screen');
+  await p.click('[data-act=fam-hl][data-id="' + g.id + '"]'); await p.waitForTimeout(150);
+  const fit = await where();
+  assert.ok(fit.n > 100, 'the group has many people showing: ' + fit.n);
+  assert.equal(fit.inside, true, 'everyone showing in the group is on screen');
+  assert.ok(fit.k <= 1 && fit.k >= 0.06);
+  await p.click('[data-act=fam-hl][data-id="' + g.id + '"]'); await p.waitForTimeout(150);   // highlight off
+  const off = await where();
+  assert.deepEqual([off.k, off.t], [fit.k, fit.t], 'switching the highlight off does not move the view');
+  assert.deepEqual(p.errs, []);
+});
+
+test('highlighting a group whose people were folded away opens them up and brings them on screen', async () => {
+  const p = await open(env);
+  await load(p, blankData([node('p', 'Parent'), node('c', 'Child'), node('d', 'Other')], [{ id: 'e', a: 'p', b: 'c', type: 'child' }],
+    { families: [{ id: 'f1', name: 'Hidden group', color: '#2f8fd8', origins: ['c'], manual: [], excl: [], notes: '' }] }));
+  await p.evaluate(() => { window.__gtm.toggleCOL('p'); window.__gtm.drawTree(); });
+  assert.equal(await p.evaluate(() => !!window.__gtm.layout().pos.get('c')), false, 'set-up: the child is folded away');
+  await p.click('[data-act=fam-hl][data-id="f1"]'); await p.waitForTimeout(200);
+  const r = await p.evaluate(() => { const a = window.__gtm, o = a.layout().pos.get('c'), t = a.UI.tree, v = document.querySelector('#treeSvg').getBoundingClientRect();
+    return { shown: !!o, x: o && o.x * t.k + t.x, y: o && o.y * t.k + t.y, w: v.width, h: v.height }; });
+  assert.ok(r.shown, 'the child is on the tree now');
+  assert.ok(r.x >= 0 && r.x <= r.w && r.y >= 0 && r.y <= r.h, 'and on screen');
   assert.deepEqual(p.errs, []);
 });
