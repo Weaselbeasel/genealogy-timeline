@@ -74,8 +74,10 @@ input[type=color]{width:34px;height:28px;padding:1px;border:1px solid var(--line
 .stat b{display:block;font:500 17px/1.1 var(--font-mono);font-variant-numeric:tabular-nums}
 .stat span{font-size:11px;color:var(--muted)}
 .res{display:flex;flex-direction:column;gap:2px;max-height:210px;overflow:auto}
-/* The groups list sits inside the left panel and grows with its content. It must not be a scroll box of its own, or the mouse wheel and touchpad stop working while the pointer is over it. */
-#secFams .res{max-height:none;overflow:visible;overscroll-behavior:auto}
+/* Lists inside the left panel (groups, circles) grow with their content. They must not be scroll boxes of their own, or the mouse wheel and touchpad stop working while the pointer is over them.
+   Any other small list hands the wheel on to the panel when it has nothing left to scroll. */
+.res{overscroll-behavior:auto}
+#secFams .res,#secCircles .res{max-height:none;overflow:visible}
 .row-btn{display:flex;align-items:center;gap:8px;text-align:left;border:0;background:transparent;padding:5px 6px;border-radius:6px;cursor:pointer;width:100%;min-width:0}
 .row-btn:hover{background:var(--panel2)}
 .row-btn.on{background:var(--accent-soft)}
