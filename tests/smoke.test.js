@@ -44,3 +44,14 @@ test('install files are consistent', () => {
   assert.match(sw, /const V='gtm-[0-9a-f]{10}';/, 'sw cache name is the build hash');
   for (const f of sw.match(/'\.\/[^']*'/g).map(s => s.slice(3, -1)).filter(Boolean)) assert.ok(fs.existsSync(path.join(ROOT, f)), 'sw lists a missing file ' + f);
 });
+
+test('the left panel lists Groups, then Circles, then Tags, then Lines', async () => {
+  const p = await open(env);
+  await load(p, fixture('bible-current.json'));
+  const order = await p.evaluate(() => ['secFams', 'secCircles', 'secTags', 'legend'].map(id => Math.round(document.getElementById(id).getBoundingClientRect().top)));
+  assert.deepEqual(order, [...order].sort((a, b) => a - b), 'top positions run down the panel in that order: ' + order);
+  assert.equal(new Set(order).size, 4);
+  const heads = await p.evaluate(() => [...document.querySelectorAll('#secFams h2, #secCircles h2, #secTags h2, #legend')].map(e => e.id || e.textContent.trim().toLowerCase()));
+  assert.match(heads[0], /group/); assert.match(heads[1], /circle/);
+  assert.deepEqual(p.errs, []);
+});
