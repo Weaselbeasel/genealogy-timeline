@@ -55,3 +55,18 @@ test('the left panel lists Groups, then Circles, then Tags, then Lines', async (
   assert.match(heads[0], /group/); assert.match(heads[1], /circle/);
   assert.deepEqual(p.errs, []);
 });
+
+test('the left panel scrolls with the wheel or touchpad wherever the pointer is, including over the groups list', async () => {
+  const p = await open(env, { w: 1300, h: 800 });
+  await load(p, fixture('bible-current.json')); await p.waitForTimeout(300);
+  const top = () => p.evaluate(() => document.querySelector('#rail .scroll').scrollTop);
+  assert.ok(await p.evaluate(() => { const s = document.querySelector('#rail .scroll'); return s.scrollHeight - s.clientHeight; }) > 500, 'set-up: the panel is longer than the screen');
+  const spots = await p.evaluate(() => { const r = document.querySelector('#rail').getBoundingClientRect(), g = document.querySelector('#secFams').getBoundingClientRect();
+    return [['over Find', 90], ['over the groups list', Math.min(g.top + 120, r.bottom - 60)], ['over the lower groups', r.bottom - 60]]; });
+  for (const [label, y] of spots) {
+    await p.evaluate(() => { document.querySelector('#rail .scroll').scrollTop = 0; });
+    await p.mouse.move(120, y); await p.mouse.wheel(0, 300); await p.waitForTimeout(300);
+    assert.ok(await top() > 100, label + ' (y=' + Math.round(y) + ') did not scroll the panel, scrollTop=' + await top());
+  }
+  assert.deepEqual(p.errs, []);
+});
