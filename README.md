@@ -1,6 +1,6 @@
 # Genealogy Timeline Maker
 
-Build a family tree and a timeline in the same place. Add people, families and groups, connect them
+Build a family tree and a timeline in the same place. Add people, connect them
 (parent, spouse, legal parent or any other link), sort them into circles and tags, give them dates, and switch to a
 Gantt-style timeline that goes back to about 4000 BCE. Standalone events can sit on the timeline too.
 
@@ -20,6 +20,9 @@ choose Share, then Add to Home Screen. Once it has loaded one time it works offl
 
 ## Tips for big trees
 
+- **Lines** belong to connections. A new tree starts with only the default parent-to-child line. Make your own named lines (for example "Legal line" or "Blood line") with + New line in the left panel, give them a colour, style and thickness, then choose a line on any connection in a person's details. A line can be deleted once no connection uses it.
+- **Groups** are labels, not people. Name them however suits you: a family, a tribe, a house. A group starts from one or more people and includes everyone descended from them by blood (spouses are not counted). Groups can sit inside groups (Ephraimites inside Israelites). In the left panel, fold a group into a single name, show only that group, or highlight it. Add people known only from a census with the group editor: paste names, choose contemporaries who are already on the tree, and they are placed in the same generation.
+- **Timeline**: bars share rows wherever their names do not touch, with each name written on its bar (or just after it when the bar is too short). Select a person and press **Focus timeline on this person** to centre the timeline on them: people and events from their lifetime sit in the rows above and below, the rest fill in around them, and anything with no shared years and no close relation fades. **Show everyone** goes back. Connections show as arrows from parent to child and a red line between spouses: for the selected person (and the focused person's close relatives) by default, or for everyone with **All connections**.
 - **Pack** (on by default) slides branches together so a thin early branch shares the empty rows beside a tall later one. Turn it off for one row per person in strict top-to-bottom order.
 - **Connection types**: Child of / Parent of, Descendant of / Ancestor of (for a descendant several generations down, shown with long dashes), Spouse of, Legal child of / Legal parent of, and Linked to. Change any existing connection's type from the menu beside it in the details panel.
 - **Rows** (above the tree) sets the spacing: Comfortable, Compact or Dense.
