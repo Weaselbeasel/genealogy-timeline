@@ -166,6 +166,21 @@ input[type=color]{width:34px;height:28px;padding:1px;border:1px solid var(--line
 .it.foc .bar{stroke:var(--accent);stroke-width:2.4}
 .bar.ev{stroke:var(--ink);stroke-width:1;stroke-dasharray:4 2}
 .g-hd{cursor:pointer}
+body.on-tl [data-act=fam-col],body.on-tl #famLvl{display:none}
+.warnbox{margin:0 14px 10px;padding:7px 10px;border:1px solid var(--warn);border-radius:8px;color:var(--ink);font-size:12.5px;background:var(--panel2)}
+.warnbox b{color:var(--warn)}
+.wb{fill:var(--warn);font-size:11px;text-anchor:end;pointer-events:none}
+.it.warn .bar{stroke:var(--warn);stroke-width:2;stroke-dasharray:4 2}
+.confirm{border:1px solid var(--warn);background:var(--panel2);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;font-size:13px}
+.confirm .row{flex-wrap:wrap}
+#dlgBackups{border-top:1px solid var(--line);overflow:auto}
+.bk{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:12.5px;flex-wrap:wrap}
+.bk .nm{flex:1;min-width:150px}
+.bk .sub{color:var(--muted);font-size:11.5px}
+#toast{position:fixed;z-index:90;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:flex;align-items:center;gap:10px;background:var(--ink);color:var(--bg);padding:7px 8px 7px 14px;border-radius:10px;font-size:13px;box-shadow:0 4px 18px rgba(0,0,0,.28);max-width:calc(100vw - 32px)}
+#toast[hidden]{display:none}
+@keyframes okf{0%{box-shadow:0 0 0 3px var(--accent)}100%{box-shadow:0 0 0 3px transparent}}
+.okflash{animation:okf .7s ease-out}
 .g-gt{fill:var(--ink);font:600 12px var(--font-body)}
 .g-ct{fill:var(--faint);font:11px var(--font-mono)}
 .g-life{fill:var(--accent-soft);opacity:.6}
@@ -285,6 +300,7 @@ input[type=color]{width:34px;height:28px;padding:1px;border:1px solid var(--line
           <div class="res" id="qres"></div>
           <div class="stat" id="stats"></div>
         </div>
+        <div class="sec" id="secChecks" hidden></div>
         <div class="sec" id="secCircles"></div>
         <div class="sec" id="secTags"></div>
         <div class="sec" id="secFams"></div>
@@ -314,7 +330,7 @@ input[type=color]{width:34px;height:28px;padding:1px;border:1px solid var(--line
       <div class="toolbar" id="tbTl" hidden>
         <label class="sel">Group by
           <select id="grp" aria-label="Group rows by">
-            <option value="lane">Lane</option><option value="circle">Circle</option><option value="tag">Tag</option><option value="none">Nothing</option>
+            <option value="none">Nothing</option><option value="lane">Lane</option><option value="circle">Circle</option><option value="group">Group</option><option value="lineage">Lineage order</option>
           </select>
         </label>
         <button class="btn sm on" id="shNodes" data-act="show-nodes">People</button>
@@ -379,15 +395,18 @@ input[type=color]{width:34px;height:28px;padding:1px;border:1px solid var(--line
         <span class="grow"></span>
         <button class="btn danger" id="btnReset" data-act="reset">Reset to the sample</button>
       </div>
+      <div id="dlgConfirm" class="confirm" hidden></div>
       <div class="note" id="dlgMsg" aria-live="polite"></div>
     </div>
+    <div class="sec" id="dlgBackups"></div>
   </div>
 </div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
 
 <script>
 (function(){
 'use strict';
-const SEED = {"nodes": [], "edges": [], "events": [], "tags": [], "circles": [], "lanes": [], "collapsed": [], "v": 2};
+const SEED = {"nodes":[],"edges":[],"events":[],"tags":[],"circles":[],"lanes":[],"collapsed":[],"v":2};
 const BLANK = !SEED.nodes.length;
 const RESET_LABEL = BLANK ? 'Clear all data' : 'Reset to the sample';
 const KEY = 'gtm-prototype-v1';
@@ -459,8 +478,10 @@ function migrateFamilyNodes(d){
   d.nodes.forEach(n=>{ if(n.kind!=='individual') n.kind='individual'; });
 }
 function normalize(d){ migrate(d);
-  d.nodes=d.nodes||[]; d.edges=d.edges||[]; d.events=d.events||[]; d.tags=d.tags||[]; d.circles=d.circles||[]; d.lanes=d.lanes||[]; d.collapsed=d.collapsed||[]; d.families=Array.isArray(d.families)?d.families:[]; d.famCollapsed=Array.isArray(d.famCollapsed)?d.famCollapsed:[]; migrateFamilyNodes(d); d.families.forEach(f=>{ f.name=f.name||'Family'; f.color=f.color||famColor(0); f.origins=f.origins||[]; f.manual=f.manual||[]; f.excl=f.excl||[]; }); d.lineStyles=(d.lineStyles&&typeof d.lineStyles==='object')?d.lineStyles:{};
+  d.nodes=d.nodes||[]; d.edges=d.edges||[]; d.events=d.events||[]; d.tags=d.tags||[]; d.circles=d.circles||[]; d.lanes=d.lanes||[]; d.collapsed=d.collapsed||[]; d.families=Array.isArray(d.families)?d.families:[]; d.famCollapsed=Array.isArray(d.famCollapsed)?d.famCollapsed:[]; migrateFamilyNodes(d); d.families.forEach(f=>{ f.name=f.name||'Family'; f.color=/^#[0-9a-f]{6}$/i.test(f.color)?f.color:famColor(0); f.origins=f.origins||[]; f.manual=f.manual||[]; f.excl=f.excl||[]; }); d.lineStyles=(d.lineStyles&&typeof d.lineStyles==='object')?d.lineStyles:{};
   d.lineTypes=Array.isArray(d.lineTypes)?d.lineTypes:[];
+  /* Colours from a file are only accepted as #rrggbb, so a shared file cannot slip styling in through a colour field. */
+  d.circles.forEach((c,i)=>{ if(!/^#[0-9a-f]{6}$/i.test(c.color)) c.color=famColor(i); });
   /* Older files coloured some parent lines "legal" or "blood" through a fixed field. They become ordinary named lines the user can edit. */
   { const OLD={legal:['Legal line','#2f9e44'],blood:['Blood line','#2f8fd8']}, made={};
     d.edges.forEach(e=>{ if(e.lineage){ const k=e.lineage; if(OLD[k]){ if(!made[k]){ const st=d.lineStyles[k]||{}; made[k]={id:uid('l'),name:OLD[k][0],color:/^#[0-9a-f]{6}$/i.test(st.color)?st.color:OLD[k][1],dash:st.dash||'solid',w:2.4}; d.lineTypes.push(made[k]); } e.line=made[k].id; } delete e.lineage; } });
@@ -491,7 +512,7 @@ function save(){ clearTimeout(saveTimer); savePending=true; saveTimer=setTimeout
 /* Never lose the last edit: write straight away when the page is hidden, closed or switched away from. */
 window.addEventListener('pagehide',function(){ if(savePending) saveNow(); });
 document.addEventListener('visibilitychange',function(){ if(document.visibilityState==='hidden'&&savePending) saveNow(); });
-const UI={along:[],fdAlong:[],fdText:'',famTint:true,tlFocus:null,tlFocusK:'node',tlLinks:false,tlScroll:false,tlMsg:'',famLevel:0,famFocus:null,fFam:null,famEdit:null,cols:'gen',dens:'comfortable',pack:true,view:'tree',sel:null,kind:null,q:'',fTag:null,fCircle:null,group:'lane',showNodes:true,showEvents:true,gc:{},
+const UI={along:[],fdAlong:[],fdText:'',famTint:true,tlFocus:null,tlFocusK:'node',tlLinks:false,tlScroll:false,tlMsg:'',famLevel:0,famFocus:null,fFam:null,famEdit:null,cols:'gen',dens:'comfortable',pack:true,view:'tree',sel:null,kind:null,q:'',fTag:null,fCircle:null,group:'none',showNodes:true,showEvents:true,gc:{},
   tree:{x:24,y:0,k:.85},tl:{t0:-4090,t1:-1690}};
 
 /* ---------- Groups: editing ---------- */
@@ -595,6 +616,13 @@ function reindex(){
         if(pass===1){ if(sz(ra)>=sz(rb)) reroot(e,e.b,e.a); else reroot(e,e.a,e.b); did=true; break; } }
       if(!did) break; } }
   computeFamilies(valid);
+  /* Date check: a child dated before a parent. */
+  M.issues=[]; M.issuesOf=new Map(); M.issueEdges=new Set(); M.issueNodes=new Set();
+  const note=(id,m)=>(M.issuesOf.get(id)||M.issuesOf.set(id,[]).get(id)).push(m);
+  S.edges.forEach(e=>{ if(!valid(e)||(e.type!=='child'&&e.type!=='legal'&&e.type!=='descendant')) return; const P=M.nodes.get(e.a), C=M.nodes.get(e.b);
+    if(P.s==null||C.s==null||C.s>=P.s) return;
+    M.issues.push({edge:e.id,parent:P.id,child:C.id}); M.issueEdges.add(e.id); M.issueNodes.add(C.id);
+    note(C.id,'Dated '+fmtP(C.s)+', before their parent '+P.name+' ('+fmtP(P.s)+').'); note(P.id,'Their child '+C.name+' is dated '+fmtP(C.s)+', before them ('+fmtP(P.s)+').'); });
 }
 /* A group is its starting people plus everyone descended from them by blood (parent, descendant or legal-child lines).
    Spouses do not join. People added by hand join too, and a group inside another adds its members to the outer one. */
@@ -626,7 +654,11 @@ const roots=()=>S.nodes.filter(n=>!M.par.has(n.id));
 const ancestors=id=>{ const out=[]; let p=M.par.get(id),g=0; while(p&&g++<200){ out.push(p); p=M.par.get(p); } return out; };
 const dcMemo=new Map();
 function descCount(id){ if(dcMemo.has(id)) return dcMemo.get(id); let c=0; (M.kids.get(id)||[]).forEach(k=>{ c+=1+descCount(k); }); dcMemo.set(id,c); return c; }
-const colorOf=it=>it.color||(it.circles&&it.circles.length&&M.circles.get(it.circles[0])?M.circles.get(it.circles[0]).color:(it.id&&it.id.indexOf('ev')===0?'var(--accent)':'var(--faint)'));
+/* Bar colour: the person's own colour, else their first circle, else their group (the most specific one), else automatic. */
+const colorOf=it=>{ if(it.color) return it.color;
+  const c=(it.circles||[]).map(id=>M.circles.get(id)).find(Boolean); if(c&&c.color) return c.color;
+  const fid=M.famOf&&M.famOf.get(it.id), f=fid&&M.famById&&M.famById.get(fid); if(f&&f.color) return f.color;
+  return it.id&&it.id.indexOf('ev')===0?'var(--accent)':'var(--faint)'; };
 const ctxOf=n=>{ const p=M.par.get(n.id); if(!p) return 'top of a tree'; const ty=M.treeType.get(n.id); return (ty==='spouse'?'spouse of ':ty==='link'?'linked to ':ty==='descendant'?'descendant of ':ty==='census'?'listed with the group of ':ty==='reverse'?'parent of ':'child of ')+M.nodes.get(p).name; };
 const hasGen=n=>n&&typeof n.gen==='number'&&isFinite(n.gen);
 const genOf=(id,skipSelf)=>{ let n=0,x=id,g=0; for(;;){ const nd=M.nodes.get(x); if(!(skipSelf&&x===id)&&hasGen(nd)) return nd.gen+n; if(!M.par.has(x)||g++>500) return n; const ty=M.treeType.get(x); if(ty==='child'||ty==='legal'||ty==='descendant'||ty==='census') n++; else if(ty==='reverse') n--; x=M.par.get(x); } };
@@ -781,6 +813,7 @@ function drawTree(){
     g+='<rect class="pill"'+cst+' width="'+o.w+'" height="'+H+'" rx="'+(H/2)+'"/>';
     if(ft) g+='<rect class="famtint" width="'+o.w+'" height="'+H+'" rx="'+(H/2)+'" style="fill:'+esc(ft.color)+';opacity:'+(FC.has(n.id)?.4:.2)+'"/>';
     const ins=H>28?3:2;
+    if(M.issueNodes.has(n.id)) g+='<text class="wb" x="'+(o.w-4)+'" y="3">\u26a0</text>';
     const cs=n.circles.filter(c=>M.circles.has(c)).slice(0,3);
     cs.forEach((c,i)=>{ g+='<circle cx="'+DS.dx+'" cy="'+(H/2+(i-(cs.length-1)/2)*DS.ds)+'" r="'+DS.dr+'" fill="'+esc(M.circles.get(c).color)+'"/>'; });
     const two=dated&&DS.sub;
@@ -870,11 +903,18 @@ function initialTree(){
 function toggleNode(id){ if(!(M.kids.get(id)||[]).length) return;
   /* The +N beside a folded group opens that group: its fold turns off and the branch expands. */
   const fid=FC.get(id);
-  if(fid&&!FK){ const lvl=UI.famLevel&&M.famDepth.get(fid)===UI.famLevel;
-    if(lvl){ S.families.forEach(f=>{ if(f.id!==fid&&M.famDepth.get(f.id)===UI.famLevel&&!S.famCollapsed.includes(f.id)) S.famCollapsed.push(f.id); }); UI.famLevel=0; }
-    S.famCollapsed=S.famCollapsed.filter(x=>x!==fid); COL.delete(id); UI.lastFam=fid; drawTree(); renderRail(); centerOn(id,.8); save(); return; }
+  if(fid&&!FK){
+    unfoldGroup(fid); COL.delete(id); UI.lastFam=fid; drawTree(); renderRail(); centerOn(id,.8); save(); return; }
   if(COL.has(id)) COL.delete(id); else COL.add(id); drawTree(); save(); }
-function revealNode(id){ ancestors(id).forEach(a=>COL.delete(a)); }
+function groupFolded(fid){ return S.famCollapsed.includes(fid)||(UI.famLevel&&M.famDepth.get(fid)===UI.famLevel); }
+function unfoldGroup(fid){
+  if(UI.famLevel&&M.famDepth.get(fid)===UI.famLevel){ S.families.forEach(f=>{ if(f.id!==fid&&M.famDepth.get(f.id)===UI.famLevel&&!S.famCollapsed.includes(f.id)) S.famCollapsed.push(f.id); }); UI.famLevel=0; }
+  S.famCollapsed=S.famCollapsed.filter(x=>x!==fid); }
+/* Make a person visible in the tree: open the branches above them, unfold any group folded around them, and leave show-only if it hides them. */
+function revealNode(id){ ancestors(id).forEach(a=>COL.delete(a)); let ch=false;
+  (M.famAll.get(id)||[]).forEach(fid=>{ if(groupFolded(fid)){ unfoldGroup(fid); ch=true; } });
+  if(UI.famFocus&&!(M.fam.get(UI.famFocus)||new Set()).has(id)){ UI.famFocus=null; ch=true; }
+  return ch; }
 
 /* ---------- Timeline ---------- */
 const RH=26, BH=18, GAP=6, NEAR=3;
@@ -899,8 +939,8 @@ function ganttItems(){
 }
 /* One bar or diamond with its name. The name sits inside the bar when it fits, otherwise just after it. a..b is the space it takes up. */
 function tlBox(x,X){
-  const it=x.it, x1=X(it.s), has2=it.e!=null&&it.e>it.s, x2=has2?X(it.e):x1, tw=textW(it.name||'');
-  const o={k:x.k,it:it,x1:x1,x2:x2,has2:has2,tw:tw,row:0,dim:false};
+  const it=x.it, x1=X(it.s), has2=it.e!=null&&it.e>it.s, x2=has2?X(it.e):x1, nm=(x.k==='node'&&M.issueNodes&&M.issueNodes.has(it.id)?'\u26a0 ':'')+(it.name||''), tw=textW(nm);
+  const o={k:x.k,it:it,nm:nm,x1:x1,x2:x2,has2:has2,tw:tw,row:0,dim:false};
   if(has2){ o.w=Math.max(3,x2-x1); const f=Math.min(.45*o.w,60)*.8; o.ps=it.sEst?f:0; o.pe=it.eEst?f:0; o.inside=o.w-o.ps-o.pe>=tw+12; o.a=x1; o.b=o.inside?x1+o.w:x1+o.w+5+tw; }
   else { o.inside=false; o.a=x1-8; o.b=x1+13+tw; }
   return o;
@@ -931,6 +971,11 @@ function focusLayout(boxes,W){
   let lo=0,hi=0; ovl.concat(oth).forEach(o=>{ for(const r of order){ if(fits(r,o)){ put(r,o); if(r<lo) lo=r; if(r>hi) hi=r; return; } } });
   return {boxes:[F].concat(rest),lo:lo,hi:hi,fs:fs,fe:fe};
 }
+/* Everyone in the order they appear down the lineage tree: each person, then their children, and so on. */
+function lineageOrder(){ const idx=new Map(); let n=0; const st=[];
+  const push=id=>{ if(!idx.has(id)) st.push(id); };
+  const run=()=>{ while(st.length){ const id=st.pop(); if(idx.has(id)) continue; idx.set(id,n++); const k=M.kids.get(id)||[]; for(let i=k.length-1;i>=0;i--) push(k[i]); } };
+  S.nodes.filter(x=>!M.par.has(x.id)).forEach(x=>{ push(x.id); run(); }); S.nodes.forEach(x=>{ push(x.id); run(); }); return idx; }
 function buildRows(){
   const items=ganttItems(); const by=UI.group; let groups=[];
   if(by==='none') groups=[{key:'all',name:'',items:items}];
@@ -938,8 +983,14 @@ function buildRows(){
     groups=names.map(nm=>({key:'l:'+nm,name:nm,items:items.filter(x=>(x.it.lane||'Unsorted')===nm)})); }
   else if(by==='circle'){ groups=S.circles.map(c=>({key:'c:'+c.id,name:c.name,color:c.color,items:items.filter(x=>x.it.circles.includes(c.id))}));
     groups.push({key:'c:none',name:'No circle',items:items.filter(x=>!x.it.circles.length)}); }
-  else { groups=S.tags.map(t=>({key:'t:'+t.id,name:(t.cat?t.cat+': ':'')+t.name,items:items.filter(x=>x.it.tags.includes(t.id))}));
-    groups.push({key:'t:none',name:'No tag',items:items.filter(x=>!x.it.tags.length)}); }
+  else if(by==='group'){
+    const kids=new Map(); S.families.forEach(f=>{ const pr=M.famParent.get(f.id)||''; (kids.get(pr)||kids.set(pr,[]).get(pr)).push(f); });
+    const order=[]; const walk=pr=>(kids.get(pr)||[]).forEach(f=>{ order.push(f); walk(f.id); }); walk('');
+    groups=order.map(f=>({key:'f:'+f.id,name:f.name,color:f.color,items:items.filter(x=>x.k==='node'&&M.famOf.get(x.it.id)===f.id)}));
+    groups.push({key:'f:none',name:'No group',items:items.filter(x=>x.k!=='node'||!M.famOf.has(x.it.id))}); }
+  else if(by==='lineage'){
+    const idx=lineageOrder(); const ord=items.slice().sort((a,b)=>{ const ia=a.k==='node'?idx.get(a.it.id):1e9, ib=b.k==='node'?idx.get(b.it.id):1e9; return (ia-ib)||(a.it.s-b.it.s); });
+    groups=[{key:'all',name:'',items:ord}]; }
   groups=groups.filter(g=>g.items.length);
   return {groups:groups,total:items.length,items:items};
 }
@@ -964,7 +1015,7 @@ function tlArrows(place,W,fo){
     const A=bm.get(e.a), B=bm.get(e.b); if(!A||!B||A===B) return;
     if(!UI.tlLinks){ const hit=(sel&&(e.a===sel||e.b===sel)); const near=F&&!A.dim&&!B.dim&&(A.focus||B.focus||A.near||B.near); if(!hit&&!near) return; }
     if(Math.max(Rr(A),Rr(B))<-20||Math.min(L(A),L(B))>W+20) return;
-    const ty=e.type, ln=e.line&&lineById(e.line)?' ln-'+e.line:'', dim=(A.dim||B.dim)?' dim':'';
+    const fs=UI.famFocus?(M.fam.get(UI.famFocus)||new Set()):null, ty=e.type, ln=e.line&&lineById(e.line)?' ln-'+e.line:'', dim=(A.dim||B.dim||(fs&&(!fs.has(A.it.id)||!fs.has(B.it.id))))?' dim':'';
     const arrow=ty==='child'||ty==='legal'||ty==='descendant';
     let P=A,C=B, d='', head='';
     if(arrow){
@@ -980,10 +1031,12 @@ function tlArrows(place,W,fo){
       else { const l=Rr(A)<L(B)?A:B, r=l===A?B:A, xm=(Rr(l)+L(r))/2; d='M'+Rr(l)+' '+cy(l)+' C'+xm+' '+cy(l)+' '+xm+' '+cy(r)+' '+L(r)+' '+cy(r); }
     }
     const cls=arrow?'edge '+(ty==='descendant'?'desc':'pc')+ln+dim:ty==='spouse'?'edge spouse'+ln+dim:'edge link'+ln+dim;
+    const bad=M.issueEdges&&M.issueEdges.has(e.id);
     let st=''; if(arrow&&!ln){ const o=S.lineStyles[ty==='descendant'?'desc':'pc']; if(!(o&&hexOk(o.color))) st=' style="stroke:var(--ink);opacity:.7"'; }
     if(ty==='spouse'&&!ln){ const o=S.lineStyles.spouse; st=' style="stroke:'+(o&&hexOk(o.color)?o.color:'#d64545')+';stroke-dasharray:none;stroke-width:2"'; }
+    if(bad) st=' style="stroke:var(--warn);stroke-dasharray:4 3;stroke-width:2;opacity:1"';
     out+='<path class="'+cls+'"'+st+' d="'+d+'"/>'; n++;
-    if(arrow&&head) out+='<path class="'+cls+'" style="stroke-dasharray:none'+(st?';stroke:var(--ink);opacity:.7':'')+'" d="'+head+'"/>';
+    if(arrow&&head) out+='<path class="'+cls+'" style="stroke-dasharray:none'+(bad?';stroke:var(--warn);stroke-width:2;opacity:1':st?';stroke:var(--ink);opacity:.7':'')+'" d="'+head+'"/>';
   });
   return out?'<g class="tl-ar">'+out+'</g>':'';
 }
@@ -1000,9 +1053,12 @@ function drawGantt(){
   if(!fo){
     let r0=0;
     groups.forEach(g=>{
-      if(UI.group!=='none'){ hdrs.push({g:g,y:r0*RH}); r0++; }
-      if(UI.group!=='none'&&UI.gc[g.key]) return;
-      const bs=g.items.map(x=>tlBox(x,X)).sort((a,b)=>a.a-b.a||a.it.s-b.it.s); const n=packRows(bs);
+      const hd=UI.group!=='none'&&UI.group!=='lineage';
+      if(hd){ hdrs.push({g:g,y:r0*RH}); r0++; }
+      if(hd&&UI.gc[g.key]) return;
+      let bs=g.items.map(x=>tlBox(x,X)), n;
+      if(UI.group==='lineage'){ n=bs.length; bs.forEach((o,i)=>{ o.row=i; }); }   /* lineage order: one row each, in tree order */
+      else { bs.sort((a,b)=>a.a-b.a||a.it.s-b.it.s); n=packRows(bs); }
       bs.forEach(o=>{ o.y=(r0+o.row)*RH; place.push(o); }); r0+=n;
     });
     rowsN=Math.max(r0,1);
@@ -1020,15 +1076,15 @@ function drawGantt(){
   hdrs.forEach(h=>{ bands+='<g data-gkey="'+esc(h.g.key)+'" class="g-hd"><rect class="g-band" x="0" y="'+h.y+'" width="'+W+'" height="'+RH+'"/>'
       +(h.g.color?'<circle cx="14" cy="'+(h.y+RH/2)+'" r="4" style="fill:'+esc(h.g.color)+'"/>':'')
       +'<text class="g-gt" x="'+(h.g.color?24:10)+'" y="'+(h.y+RH/2+4)+'">'+(UI.gc[h.g.key]?'▸ ':'▾ ')+esc(h.g.name)+'  <tspan class="g-ct">'+h.g.items.length+'</tspan></text></g>'; });
-  const selId=UI.sel;
+  const selId=UI.sel, famSet=UI.famFocus?(M.fam.get(UI.famFocus)||new Set()):null;
   place.forEach(o=>{
     const it=o.it, y=o.y, cy=y+RH/2, col=esc(colorOf(it));
     if(o.b<-20||o.a>W+20) return;
-    const cls=(o.dim?' dim':'')+(selId===it.id?' sel':'')+(o.focus?' foc':'');
+    const cls=(o.dim||(famSet&&!famSet.has(it.id))?' dim':'')+(selId===it.id?' sel':'')+(o.focus?' foc':'')+(o.k==='node'&&M.issueNodes.has(it.id)?' warn':'');
     const data=' data-k="'+o.k+'" data-id="'+it.id+'"';
     if(!o.has2){
       const est=it.sEst, x1=o.x1, pts=x1+','+(cy-7)+' '+(x1+7)+','+cy+' '+x1+','+(cy+7)+' '+(x1-7)+','+cy;
-      shapes+='<g class="it'+cls+'" style="--c:'+col+'"'+data+'>'+(est?'<circle class="halo" cx="'+x1+'" cy="'+cy+'" r="11"/>':'')+'<polygon class="pt'+(est?' est':'')+(o.k==='event'?' ev':'')+'" points="'+pts+'"/><text class="g-nm out" x="'+(x1+12)+'" y="'+(cy+4)+'">'+esc(it.name)+'</text></g>';
+      shapes+='<g class="it'+cls+'" style="--c:'+col+'"'+data+'>'+(est?'<circle class="halo" cx="'+x1+'" cy="'+cy+'" r="11"/>':'')+'<polygon class="pt'+(est?' est':'')+(o.k==='event'?' ev':'')+'" points="'+pts+'"/><text class="g-nm out" x="'+(x1+12)+'" y="'+(cy+4)+'">'+esc(o.nm)+'</text></g>';
       return;
     }
     const x1=o.x1, w=o.w; let fill='';
@@ -1041,7 +1097,7 @@ function drawGantt(){
     }
     const tx=o.inside?Math.min(Math.max(x1+o.ps,0)+6,x1+w-o.pe-o.tw-6):x1+w+5;
     shapes+='<g class="it'+cls+'" style="--c:'+col+'"'+data+'><rect class="bar'+(it.sEst||it.eEst?'':' exact')+(o.k==='event'?' ev':'')+'" style="'+(fill?fill.slice(1):'')+'" x="'+x1+'" y="'+(y+(RH-BH)/2)+'" width="'+w+'" height="'+BH+'" rx="3"/>'
-      +'<text class="g-nm '+(o.inside?'in':'out')+'"'+(o.inside?' style="fill:'+inkFor(colorOf(it))+'"':'')+' x="'+tx+'" y="'+(cy+4)+'">'+esc(it.name)+'</text></g>';
+      +'<text class="g-nm '+(o.inside?'in':'out')+'"'+(o.inside?' style="fill:'+inkFor(colorOf(it))+'"':'')+' x="'+tx+'" y="'+(cy+4)+'">'+esc(o.nm)+'</text></g>';
   });
   const chart=$('#gchart'); chart.setAttribute('viewBox','0 0 '+W+' '+Hh); chart.setAttribute('height',Hh);
   chart.innerHTML='<defs>'+defs+'</defs>'+bands+grid+marks+tlArrows(place,W,fo)+shapes;
@@ -1052,6 +1108,7 @@ function drawGantt(){
   const bn=$('#tlBanner'), F=UI.tlFocus&&(UI.tlFocusK==='event'?M.events:M.nodes).get(UI.tlFocus);
   if(UI.tlMsg){ bn.hidden=false; bn.innerHTML=esc(UI.tlMsg); }
   else if(F&&fo){ bn.hidden=false; bn.innerHTML='Centred on <b>'+esc(F.name)+'</b> <span class="sub">'+esc(spanText(F))+'</span><span class="sub">Faded: no shared years and not closely related</span><button class="btn sm" data-act="tl-unfocus">Show everyone</button>'; }
+  else if(UI.famFocus&&M.famById.has(UI.famFocus)){ const gf=M.famById.get(UI.famFocus); bn.hidden=false; bn.innerHTML='Highlighting <b>'+esc(gf.name)+'</b> <span class="sub">'+(M.fam.get(gf.id)||new Set()).size+' people. Everyone else is faded.</span><button class="btn sm" data-act="fam-focus" data-id="'+gf.id+'">Show everyone</button>'; }
   else bn.hidden=true;
   const empty=$('#gempty'); if(empty) empty.remove();
   if(!total){ const d=document.createElement('div'); d.id='gempty'; d.className='empty';
@@ -1099,8 +1156,8 @@ function tipFor(e){
 function select(kind,id,reveal){
   if(UI.sel!==id) UI.along=[];
   UI.sel=id; UI.kind=kind; const fb=$('#btnFocus'); if(fb) fb.disabled=!(kind==='node'&&id);
-  if(kind==='node'&&reveal){ revealNode(id); }
-  renderCanvas(); renderInsp();
+  let rc=false; if(kind==='node'&&reveal){ rc=revealNode(id); }
+  renderCanvas(); renderInsp(); if(rc) renderRail();
   if(kind==='node'&&reveal&&UI.view==='tree') centerOn(id,.8);
   if(id&&narrow('(max-width:1180px)')) document.body.classList.add('insp-open'); else document.body.classList.remove('insp-open');
 }
@@ -1135,7 +1192,12 @@ function renderLegend(){
       +(n?'<span class="note" style="flex:1 1 100%;margin:0">Used on '+n+' connection'+(n===1?'':'s')+'. Change those first to delete this line.</span>':'<button class="btn sm danger" data-act="line-del" data-id="'+l.id+'">Delete line</button>')+'<button class="btn sm" data-act="edit-line" data-id="'+l.id+'" style="margin-left:auto">Done</button></div>'; });
   $('#legend').innerHTML=h;
 }
+function renderChecks(){ const el=$('#secChecks'); if(!el) return; const is=(M&&M.issues)||[]; if(!is.length){ el.hidden=true; el.innerHTML=''; return; }
+  el.hidden=false;
+  el.innerHTML='<h2>Date checks <span class="ct" style="font:11px var(--font-mono);color:var(--faint)">'+is.length+'</span></h2><div class="note">A child is dated before a parent. Click one to look at it.</div><div class="res" style="max-height:none">'
+    +is.slice(0,40).map(i=>{ const C=M.nodes.get(i.child), P=M.nodes.get(i.parent); return '<button class="row-btn" data-act="go" data-id="'+C.id+'" title="'+esc(C.name+' '+fmtP(C.s)+', parent '+P.name+' '+fmtP(P.s))+'" style="flex-direction:column;align-items:flex-start;gap:1px;height:auto;padding-top:4px;padding-bottom:4px"><span class="nm" style="white-space:normal">\u26a0 '+esc(C.name)+' <span style="color:var(--faint)">'+esc(fmtP(C.s))+'</span></span><span class="sub" style="font-size:11.5px;color:var(--muted);white-space:normal">before parent '+esc(P.name)+' ('+esc(fmtP(P.s))+')</span></button>'; }).join('')+(is.length>40?'<div class="note">and '+(is.length-40)+' more</div>':'')+'</div>'; }
 function renderRail(){
+  renderChecks();
   const dated=S.nodes.filter(n=>n.s!=null).length;
   $('#stats').innerHTML='<div><b>'+S.nodes.length+'</b><span>people</span></div><div><b>'+dated+'</b><span>dated</span></div><div><b>'+S.events.length+'</b><span>events</span></div>';
   const cnt=(key,id)=>S.nodes.filter(n=>n[key].includes(id)).length+S.events.filter(n=>n[key].includes(id)).length;
@@ -1250,6 +1312,7 @@ function renderInspInner(){
   let sub=isN?'Person':'Event';
   if(isN){ const c=(M.kids.get(it.id)||[]).length; sub+=' · '+'generation '+genOf(it.id)+(c?' · '+c+' direct '+(c===1?'branch':'branches'):''); }
   h+='<div class="i-sub">'+esc(sub)+'</div>';
+  { const iss=isN&&M.issuesOf?(M.issuesOf.get(it.id)||[]):[]; if(iss.length) h+='<div class="warnbox"><b>\u26a0 Check the dates.</b> '+iss.map(esc).join(' ')+'</div>'; }
   if(isN||UI.view==='timeline') h+='<div style="padding:0 14px 10px">'+(UI.view==='timeline'?'<button class="btn sm'+(UI.tlFocus===it.id?' primary':'')+'" data-act="focus" title="Centre the timeline on this '+(isN?'person':'event')+' and show who and what shared its years">'+(UI.tlFocus===it.id?'Stop focusing timeline':'Focus timeline on this '+(isN?'person':'event'))+'</button>':'<button class="btn sm" data-act="focus" title="Collapse everything except this person\'s line and branch">Focus on this person</button>')+'</div>';
   h+='<div class="scroll">';
   h+='<div class="sec"><h2>Basics</h2><div class="row">'
@@ -1280,11 +1343,13 @@ function curItem(){ return UI.kind==='node'?M.nodes.get(UI.sel):(UI.kind==='even
 function touched(rail){ if(rail) renderRail(); renderCanvas(true); save(); }
 $('#insp').addEventListener('input',e=>{
   const it=curItem(); if(!it) return; const id=e.target.id;
-  if(id==='fName'){ it.name=e.target.value||'Untitled'; touched(true); }
+  /* While typing, only the data is kept (and saved). The tree and timeline redraw once, when the field is confirmed with Enter or by leaving it. */
+  if(id==='fName'){ it.name=e.target.value||'Untitled'; save(); }
   else if(id==='fNotes'){ it.notes=e.target.value; save(); }
-  else if(id==='fLane'){ it.lane=e.target.value.trim(); if(it.lane&&!S.lanes.includes(it.lane)) S.lanes.push(it.lane); touched(); }
-  else if(id==='fColor'){ it.color=e.target.value; const cb=$('#clrColorBtn'); if(cb) cb.hidden=false; touched(); }
-  else if(/^[se]-(y|est)$/.test(id)){ applyDates(it); }
+  else if(id==='fLane'){ it.lane=e.target.value.trim(); if(it.lane&&!S.lanes.includes(it.lane)) S.lanes.push(it.lane); save(); }
+  else if(id==='fColor'){ it.color=e.target.value; const cb=$('#clrColorBtn'); if(cb) cb.hidden=false; save(); }
+  else if(/^[se]-y$/.test(id)){ readDates(it); save(); }
+  else if(/^[se]-est$/.test(id)){ applyDates(it); }
   else if(id==='cQ'){ renderConnResults(e.target.value); }
   else if(id==='aQ'){ $('#aRes').innerHTML=personResults(e.target.value,'ins-add-along',new Set(UI.along.concat([it.id]))); }
 });
@@ -1295,14 +1360,22 @@ $('#insp').addEventListener('change',e=>{
   if(e.target.dataset&&e.target.dataset.retype){ retype(e.target.dataset.retype,e.target.value); return; }
   const it=curItem(); if(!it) return; const id=e.target.id;
   if(id==='fGen'){ const v=e.target.value.trim(); delete it.genEst; if(v===''||!isFinite(+v)) delete it.gen; else it.gen=Math.round(+v); renderInsp(); touched(true); drawTree(); return; }
+  else if(id==='fName'||id==='fLane'||id==='fColor'||/^[se]-y$/.test(id)){ if(/^[se]-y$/.test(id)) readDates(it); commitField(e.target); }
   else if(/^[se]-(era|m|est)$/.test(id)) applyDates(it);
   else if(id==='tagIn'){ const t=ensureTag(e.target.value); if(t&&!it.tags.includes(t.id)) it.tags.push(t.id); renderInsp(); touched(true); }
 });
-$('#insp').addEventListener('keydown',e=>{ if(e.key==='Enter'&&e.target.id==='tagIn'){ e.preventDefault(); e.target.dispatchEvent(new Event('change',{bubbles:true})); } });
-function applyDates(it){
+$('#insp').addEventListener('keydown',e=>{ const t=e.target;
+  if(e.key==='Enter'&&t.id==='tagIn'){ e.preventDefault(); t.dispatchEvent(new Event('change',{bubbles:true})); }
+  else if(e.key==='Enter'&&(t.id==='fName'||t.id==='fLane'||/^[se]-y$/.test(t.id))){ e.preventDefault(); t.blur(); }
+  else if(e.key==='Escape'&&t.dataset&&t.dataset.orig!=null&&(t.id==='fName'||t.id==='fLane'||/^[se]-y$/.test(t.id))){ e.stopPropagation(); t.value=t.dataset.orig; t.dispatchEvent(new Event('input',{bubbles:true})); t.blur(); } });
+$('#insp').addEventListener('focusin',e=>{ const t=e.target; if(t.id==='fName'||t.id==='fLane'||/^[se]-y$/.test(t.id)) t.dataset.orig=t.value; });
+function readDates(it){
   it.s=readDate('s'); it.e=readDate('e'); it.sEst=$('#s-est').checked; it.eEst=$('#e-est').checked;
-  const n=$('#dnote'); if(n) n.innerHTML=dateNote(it); touched(true);
+  const n=$('#dnote'); if(n) n.innerHTML=dateNote(it);
 }
+function applyDates(it){ readDates(it); touched(true); }
+/* A typed field is confirmed: redraw once and flash a tick so it is clear the change has landed. */
+function commitField(el){ touched(true); if(!el||!el.isConnected) return; el.classList.remove('okflash'); void el.offsetWidth; el.classList.add('okflash'); }
 function ensureTag(text){
   text=(text||'').trim(); if(!text) return null; let cat='',name=text; const i=text.indexOf(':'); if(i>0){ cat=text.slice(0,i).trim(); name=text.slice(i+1).trim(); } if(!name) return null;
   let t=S.tags.find(t=>t.name.toLowerCase()===name.toLowerCase()&&(t.cat||'').toLowerCase()===cat.toLowerCase());
@@ -1358,7 +1431,7 @@ function renderCanvas(keepFit){
 function syncView(){
   const tree=UI.view==='tree';
   $('#tbTree').hidden=!tree; $('#stTree').hidden=!tree; $('#tbTl').hidden=tree; $('#stTl').hidden=tree;
-  $('#tabTree').setAttribute('aria-selected',tree); $('#tabTl').setAttribute('aria-selected',!tree);
+  $('#tabTree').setAttribute('aria-selected',tree); $('#tabTl').setAttribute('aria-selected',!tree); document.body.classList.toggle('on-tl',!tree);
   renderCanvas();
 }
 function renderAll(){ reindex(); renderRail(); renderInsp(); }
@@ -1376,7 +1449,46 @@ async function saveFile(name,text){
   try{ const url=URL.createObjectURL(new Blob([text],{type:'application/json'})); const a=document.createElement('a'); a.href=url; a.download=name; document.body.appendChild(a); a.click();
     setTimeout(function(){ URL.revokeObjectURL(url); a.remove(); },1500); return 'started'; }catch(_){ return 'failed'; }
 }
-function openData(){ $('#dlgText').value=exportText(); $('#dlgMsg').textContent=''; $('#dlg').hidden=false; }
+function openData(){ PEND=null; $('#dlgText').value=exportText(); $('#dlgMsg').textContent=''; renderConfirm(); renderBackups(); $('#dlg').hidden=false; }
+
+/* ---------- Safety copies, confirmation and undo ---------- */
+const BKEY='gtm-backups-v1';
+let PEND=null, toastTimer=null;
+function toast(msg,acts,ms){ const t=$('#toast'); t.innerHTML='<span>'+esc(msg)+'</span>'+(acts||[]).map(a=>'<button class="btn sm" data-act="'+a.act+'"'+(a.i!=null?' data-i="'+a.i+'"':'')+'>'+esc(a.label)+'</button>').join('')+'<button class="icon" data-act="toast-x" aria-label="Dismiss" style="color:inherit">&times;</button>';
+  t.hidden=false; clearTimeout(toastTimer); toastTimer=setTimeout(()=>{ t.hidden=true; },ms||8000); }
+const when=t=>{ try{ return new Date(t).toLocaleString([],{dateStyle:'medium',timeStyle:'short'}); }catch(e){ return new Date(t).toString(); } };
+function readBackups(){ try{ const a=JSON.parse(localStorage.getItem(BKEY)||'[]'); return Array.isArray(a)?a.filter(x=>x&&typeof x.data==='string'):[]; }catch(e){ return []; } }
+/* Keeps the last few versions in this browser. Returns false if the browser had no room. */
+function snapshot(label){
+  if(!S.nodes.length&&!S.events.length) return true;
+  const rec={t:Date.now(),label:label,people:S.nodes.length,events:S.events.length,data:exportText()}; let list=[rec].concat(readBackups()).slice(0,4);
+  while(list.length>1&&list.reduce((n,x)=>n+x.data.length,0)>3.2e6) list.pop();
+  for(;;){ try{ localStorage.setItem(BKEY,JSON.stringify(list)); return true; }catch(e){ if(list.length<=1) return false; list.pop(); } } }
+function stageImport(d,label,kind){
+  if(!d||!Array.isArray(d.nodes)||!Array.isArray(d.edges)) throw new Error('This does not look like a Genealogy Timeline Maker export.');
+  PEND={d:d,label:label,kind:kind||'import',failed:false}; $('#dlgMsg').textContent=''; renderConfirm(); }
+function renderConfirm(){
+  const el=$('#dlgConfirm'); if(!el) return; if(!PEND){ el.hidden=true; el.innerHTML=''; return; }
+  let d=PEND.d; try{ d=normalize(clone(d)); }catch(e){}
+  const cnt=(p,e,g)=>p+' '+(p===1?'person':'people')+', '+e+' event'+(e===1?'':'s')+(g?' and '+g+' group'+(g===1?'':'s'):'');
+  const mine=cnt(S.nodes.length,S.events.length,S.families.length), theirs=cnt(d.nodes.length,(d.events||[]).length,(d.families||[]).length);
+  const clear=PEND.kind==='reset'&&BLANK;
+  el.hidden=false;
+  el.innerHTML='<b>'+(clear?'Erase everything?':'Replace everything you have now?')+'</b>'
+    +'<div>You have <b>'+esc(mine)+'</b>. '+(clear?'This will leave an empty tree.':'Loading '+esc(PEND.label)+' will replace them with <b>'+esc(theirs)+'</b>.')+'</div>'
+    +'<div class="note" style="margin:0">'+(PEND.failed?'<b>This browser has no room for a safety copy.</b> Download your current data first, or replace without a copy.':'A copy of your current data is kept in this browser first, so you can undo this afterwards.')+'</div>'
+    +'<div class="row"><button class="btn" data-act="download">Download current data first</button><span class="grow"></span><button class="btn" data-act="import-cancel">Cancel</button>'
+    +'<button class="btn danger" data-act="import-ok"'+(PEND.failed?' data-force="1"':'')+'>'+(PEND.failed?'Replace without a copy':clear?'Erase everything':'Replace')+'</button></div>'; }
+function renderBackups(){
+  const el=$('#dlgBackups'); if(!el) return; const list=readBackups();
+  el.innerHTML='<h2>Earlier versions</h2><div class="note">A copy of your data is saved here automatically before anything replaces it. The last '+Math.max(list.length,4)+' are kept in this browser only.</div>'
+    +(list.length?list.map((b,i)=>'<div class="bk"><span class="nm">'+esc(when(b.t))+'<div class="sub">'+esc(b.label)+' · '+b.people+' '+(b.people===1?'person':'people')+', '+b.events+' event'+(b.events===1?'':'s')+'</div></div><button class="btn sm" data-act="restore-backup" data-i="'+i+'">Restore</button></div>').join(''):'<div class="note">None yet.</div>'); }
+function restoreBackup(i){
+  const list=readBackups(), b=list[i]; if(!b) return;
+  let d; try{ d=JSON.parse(b.data); }catch(e){ $('#dlgMsg').textContent='That copy could not be read.'; return; }
+  const ok=snapshot('Before restoring '+when(b.t)); if(!ok){ $('#dlgMsg').textContent='This browser has no room for a safety copy of what you have now, so nothing was changed. Download it first.'; return; }
+  loadData(d); renderBackups(); if(!$('#dlg').hidden) $('#dlgText').value=exportText();
+  toast('Restored the version from '+when(b.t)+'.',[{label:'Undo',act:'restore-backup',i:0}],12000); }
 function loadData(d){
   UI.tlFocus=null; UI.famFocus=null; UI.fFam=null; UI.famLevel=0; UI.famEdit=null; UI.along=[]; UI.fdAlong=[]; UI.fdText='';
   if(!d||!Array.isArray(d.nodes)||!Array.isArray(d.edges)) throw new Error('This does not look like a Genealogy Timeline Maker export.');
@@ -1426,7 +1538,7 @@ function act(a,b,e){
     case 'reset-line': delete S.lineStyles[b.dataset.id]; applyLineStyles(); renderLegend(); save(); break;
     case 'fam-hl': UI.fFam=UI.fFam===b.dataset.id?null:b.dataset.id; renderRail(); renderCanvas(true); break;
     case 'fam-col': { const i=S.famCollapsed.indexOf(b.dataset.id); if(i>=0) S.famCollapsed.splice(i,1); else S.famCollapsed.push(b.dataset.id); UI.lastFam=b.dataset.id; drawTree(); if(!centerOnGroup(b.dataset.id)) fitTree(); save(); break; }
-    case 'fam-focus': { const on=UI.famFocus!==b.dataset.id; UI.famFocus=on?b.dataset.id:null; UI.lastFam=b.dataset.id; drawTree(); if(on||!centerOnGroup(b.dataset.id)) fitTree(); break; }
+    case 'fam-focus': { const on=UI.famFocus!==b.dataset.id; UI.famFocus=on?b.dataset.id:null; UI.lastFam=b.dataset.id; renderRail(); if(UI.view==='timeline'){ drawGantt(); break; } drawTree(); if(on||!centerOnGroup(b.dataset.id)) fitTree(); break; }
     case 'fam-edit': UI.famEdit=b.dataset.id; UI.fdAlong=[]; UI.fdText=''; renderFamDlg(); $('#famDlg').hidden=false; break;
     case 'fam-done': $('#famDlg').hidden=true; UI.famEdit=null; break;
     case 'fam-del': { if(!b.dataset.armed){ b.dataset.armed='1'; b.textContent='Click again to delete'; break; } const id=UI.famEdit;
@@ -1463,12 +1575,19 @@ function act(a,b,e){
     case 'tl-unfocus': UI.tlFocus=null; drawGantt(); renderInsp(); break;
     case 'focus': { if(!UI.sel) break; if(UI.view==='timeline'){ tlFocusOn(UI.sel,UI.kind); break; } if(UI.kind!=='node') break; const keep=new Set([UI.sel].concat(ancestors(UI.sel)));
       COL=new Set(S.nodes.filter(n=>(M.kids.get(n.id)||[]).length&&!keep.has(n.id)).map(n=>n.id)); document.body.classList.remove('insp-open'); drawTree(); centerOn(UI.sel,.9); save(); break; }
-    case 'load-text': try{ loadData(JSON.parse($('#dlgText').value)); $('#dlgMsg').textContent='Loaded.'; }catch(err){ $('#dlgMsg').textContent='Could not load: '+err.message; } break;
-    case 'reset': if(b.dataset.armed){ delete b.dataset.armed; b.textContent=RESET_LABEL; loadData(clone(SEED)); $('#dlg').hidden=true; } else { b.dataset.armed='1'; b.textContent=BLANK?'Click again to erase everything':'Click again to replace your data'; } break;
+    case 'load-text': try{ stageImport(JSON.parse($('#dlgText').value),'the pasted text'); }catch(err){ $('#dlgMsg').textContent='Could not load: '+err.message; } break;
+    case 'import-cancel': PEND=null; renderConfirm(); $('#dlgMsg').textContent='Nothing was changed.'; break;
+    case 'import-ok': { if(!PEND) break; const p=PEND, ok=snapshot('Before loading '+p.label);
+      if(!ok&&!b.dataset.force){ p.failed=true; renderConfirm(); break; }
+      try{ loadData(clone(p.d)); }catch(err){ PEND=null; renderConfirm(); $('#dlgMsg').textContent='Could not load: '+err.message; break; }
+      PEND=null; renderConfirm(); $('#dlg').hidden=true; toast('Loaded '+p.label+'.',ok?[{label:'Undo',act:'restore-backup',i:0}]:[],15000); break; }
+    case 'restore-backup': restoreBackup(+b.dataset.i||0); break;
+    case 'toast-x': $('#toast').hidden=true; break;
+    case 'reset': stageImport(clone(SEED),BLANK?'a clear start':'the sample data','reset'); break;
   }
 }
 document.addEventListener('click',e=>{ const b=e.target.closest('[data-act]'); if(!b||b.id==='scrim'&&false) return; if(b.closest('#treeSvg')) return; act(b.dataset.act,b,e); });
-$('#q').addEventListener('input',e=>{ UI.q=e.target.value.trim(); renderRail(); renderCanvas(); });
+let qTimer=null; $('#q').addEventListener('input',e=>{ UI.q=e.target.value.trim(); clearTimeout(qTimer); qTimer=setTimeout(()=>{ renderRail(); renderCanvas(); },180); });
 function loadPrefs(){ try{ const p=JSON.parse(localStorage.getItem('gtm-prefs-v1')||'null'); if(p){ if(p.cols==='depth'||p.cols==='gen') UI.cols=p.cols; if(DENS[p.dens]) UI.dens=p.dens; if(typeof p.pack==='boolean') UI.pack=p.pack; if(typeof p.tlLinks==='boolean') UI.tlLinks=p.tlLinks; } }catch(e){} }
 function savePrefs(){ try{ localStorage.setItem('gtm-prefs-v1',JSON.stringify({cols:UI.cols,dens:UI.dens,pack:UI.pack,tlLinks:UI.tlLinks})); }catch(e){} }
 $('#secCircles').addEventListener('input',e=>{ const t=e.target; if(!t.classList.contains('cc-col')) return; const c=S.circles.find(x=>x.id===t.dataset.cid); if(!c) return; c.color=t.value; reindex(); renderCanvas(true); renderInsp(); save(); });
@@ -1491,7 +1610,7 @@ $('#lvl').addEventListener('change',e=>{ const n=parseInt(e.target.value,10); e.
   COL=new Set(S.nodes.filter(x=>(M.kids.get(x.id)||[]).length&&depth(x.id)>=n-1).map(x=>x.id)); drawTree(); fitTree(); save(); });
 $('#grp').addEventListener('change',e=>{ UI.group=e.target.value; drawGantt(); });
 $('#dlgFile').addEventListener('change',e=>{ const f=e.target.files&&e.target.files[0]; if(!f) return; const r=new FileReader();
-  r.onload=()=>{ try{ loadData(JSON.parse(r.result)); $('#dlgMsg').textContent='Loaded '+f.name+'.'; }catch(err){ $('#dlgMsg').textContent='Could not load: '+err.message; } }; r.readAsText(f); });
+  r.onload=()=>{ try{ stageImport(JSON.parse(r.result),f.name); }catch(err){ $('#dlgMsg').textContent='Could not load: '+err.message; } }; r.readAsText(f); e.target.value=''; });
 $('#famDlg').addEventListener('input',e=>{ const t=e.target;
   if(t.id==='fdQ') $('#fdRes').innerHTML=personResults(t.value,'fam-add-origin',new Set((famById(UI.famEdit)||{origins:[]}).origins));
   else if(t.id==='fdAQ') $('#fdARes').innerHTML=personResults(t.value,'fd-add-along',new Set(UI.fdAlong));
@@ -1503,7 +1622,7 @@ $('#famDlg').addEventListener('change',e=>{ const t=e.target, f=famById(UI.famEd
 $('#famDlg').addEventListener('click',e=>{ if(e.target.id==='famDlg'){ $('#famDlg').hidden=true; UI.famEdit=null; } });
 $('#secFams').addEventListener('change',e=>{ const t=e.target; if(t.id==='famLvl'){ UI.famLevel=+t.value||0; drawTree(); if(UI.famLevel||!centerOnGroup(UI.lastFam)) fitTree(); } else if(t.id==='famTint'){ UI.famTint=t.checked; drawTree(); } });
 $('#insp').addEventListener('change',e=>{ if(e.target.id==='famJoin'&&e.target.value){ const f=famById(e.target.value); const id=UI.sel; if(f&&id){ f.excl=f.excl.filter(x=>x!==id); if(!(M.fam.get(f.id)||new Set()).has(id)||true){ if(!f.manual.includes(id)) f.manual.push(id); } famChanged(); } } });
-document.addEventListener('keydown',e=>{ if(e.key==='Escape'){ $('#dlg').hidden=true; $('#famDlg').hidden=true; UI.famEdit=null; document.body.classList.remove('rail-open'); } });
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'){ if(PEND){ PEND=null; renderConfirm(); } $('#dlg').hidden=true; $('#famDlg').hidden=true; UI.famEdit=null; document.body.classList.remove('rail-open'); } });
 if(typeof ResizeObserver!=='undefined'){ let t=null; new ResizeObserver(()=>{ clearTimeout(t); t=setTimeout(()=>{ if(UI.view==='timeline') drawGantt(); },60); }).observe($('#canvas')); }
 
 /* ---------- Boot ---------- */
