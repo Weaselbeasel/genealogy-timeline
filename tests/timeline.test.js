@@ -82,3 +82,37 @@ test('connection arrows for a selected person only', async () => {
   assert.ok(some > 0, 'the selected person shows their connections');
   assert.deepEqual(p.errs, []);
 });
+
+test('the focus banner shrinks to one line when clicked, and expands again', async () => {
+  const p = await open(env, { w: 390, h: 800 });
+  await load(p, fixture('bible-current.json')); await p.click('#tabTl'); await p.waitForTimeout(300);
+  const id = await p.evaluate(() => window.__gtm.S().nodes.find(n => n.name === 'Abraham').id);
+  await p.evaluate(i => window.__gtm.select('node', i, true), id); await p.waitForTimeout(150);
+  await p.click('#insp [data-act=focus]'); await p.waitForTimeout(300);
+  await p.click('#insp [data-act=close-insp]'); await p.waitForTimeout(300);   // on a phone the details panel covers the screen
+  const info = () => p.evaluate(() => { const b = document.querySelector('#tlBanner'), r = b.getBoundingClientRect(), g = document.querySelector('#gwrap, .gantt').getBoundingClientRect();
+    return { text: b.innerText.replace(/\s+/g, ' ').trim(), h: Math.round(r.height), inside: r.left >= g.left - 1 && r.right <= g.right + 1, min: b.classList.contains('min'), unf: !!b.querySelector('[data-act=tl-unfocus]'), sc: document.querySelector('#gbody').scrollTop, focused: window.__gtm.UI.tlFocus }; });
+  const wide = await info();
+  assert.equal(wide.min, false); assert.ok(wide.unf, 'Show everyone is there when open'); assert.match(wide.text, /^▴?\s*Centred on Abraham/);
+
+  await p.click('#tlBanner .sub'); await p.waitForTimeout(150);            // click the text, not a button
+  const one = await info();
+  assert.equal(one.min, true, 'one line'); assert.equal(one.text.replace(/[▴▾]/g, '').trim(), 'Centred on Abraham');
+  assert.ok(one.h < wide.h && one.h <= 40, 'it got smaller: ' + wide.h + 'px to ' + one.h + 'px');
+  assert.ok(one.inside, 'it fits on a phone-width screen'); assert.equal(one.unf, false);
+  assert.equal(one.sc, wide.sc, 'the timeline did not jump'); assert.equal(one.focused, wide.focused, 'still focused');
+
+  await p.click('#tlBanner'); await p.waitForTimeout(150);                  // click it again to expand
+  const back = await info();
+  assert.equal(back.min, false); assert.ok(back.unf); assert.equal(back.h, wide.h, 'back to its original size');
+
+  await p.focus('#tlBanner .bn-tg'); await p.keyboard.press('Enter'); await p.waitForTimeout(150);
+  assert.equal((await info()).min, true, 'the keyboard works too');
+  assert.equal(await p.evaluate(() => document.activeElement && document.activeElement.classList.contains('bn-tg')), true, 'focus stays on the toggle');
+  await p.keyboard.press('Enter'); await p.waitForTimeout(150);
+  assert.equal((await info()).min, false);
+
+  await p.click('#tlBanner [data-act=tl-unfocus]'); await p.waitForTimeout(150);
+  assert.equal(await p.evaluate(() => document.querySelector('#tlBanner').hidden), true, 'Show everyone still works');
+  assert.deepEqual(p.errs, []);
+});

@@ -158,6 +158,12 @@ input[type=color]{width:34px;height:28px;padding:1px;border:1px solid var(--line
 #tlBanner{position:absolute;left:50%;top:40px;transform:translateX(-50%);z-index:5;display:flex;align-items:center;gap:10px;padding:5px 6px 5px 12px;border-radius:999px;background:var(--panel);border:1px solid var(--accent);font-size:12.5px;box-shadow:0 2px 10px rgba(0,0,0,.15);max-width:calc(100% - 24px);flex-wrap:wrap;justify-content:center}
 #tlBanner .sub{color:var(--muted);font-size:11.5px}
 #tlBanner[hidden]{display:none}
+#tlBanner[data-act]{cursor:pointer}
+#tlBanner .bn-tg{background:none;border:0;margin:0;padding:2px 6px;font:inherit;color:inherit;cursor:pointer;display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;border-radius:999px}
+#tlBanner .bn-tg:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#tlBanner .bn-tg .chev{font-size:11px;color:var(--muted);flex:none}
+#tlBanner.min{flex-wrap:nowrap;padding:3px 8px;gap:0}
+#tlBanner.min .bn-tg b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .g-nm{font:500 11.5px var(--font-body);fill:var(--ink);pointer-events:none}
 .g-nm.out{paint-order:stroke;stroke:var(--panel);stroke-width:3px;stroke-linejoin:round}
 .it{cursor:pointer}
@@ -512,7 +518,7 @@ function save(){ clearTimeout(saveTimer); savePending=true; saveTimer=setTimeout
 /* Never lose the last edit: write straight away when the page is hidden, closed or switched away from. */
 window.addEventListener('pagehide',function(){ if(savePending) saveNow(); });
 document.addEventListener('visibilitychange',function(){ if(document.visibilityState==='hidden'&&savePending) saveNow(); });
-const UI={along:[],fdAlong:[],fdText:'',famTint:true,tlFocus:null,tlFocusK:'node',tlLinks:false,tlScroll:false,tlMsg:'',famLevel:0,famFocus:null,fFam:null,famEdit:null,cols:'gen',dens:'comfortable',pack:true,view:'tree',sel:null,kind:null,q:'',fTag:null,fCircle:null,group:'none',showNodes:true,showEvents:true,gc:{},
+const UI={along:[],fdAlong:[],fdText:'',famTint:true,tlFocus:null,tlBnMin:false,tlFocusK:'node',tlLinks:false,tlScroll:false,tlMsg:'',famLevel:0,famFocus:null,fFam:null,famEdit:null,cols:'gen',dens:'comfortable',pack:true,view:'tree',sel:null,kind:null,q:'',fTag:null,fCircle:null,group:'none',showNodes:true,showEvents:true,gc:{},
   tree:{x:24,y:0,k:.85},tl:{t0:-4090,t1:-1690}};
 
 /* ---------- Groups: editing ---------- */
@@ -1002,6 +1008,7 @@ function tlFocusOn(id,kind){
   if(UI.tlFocus===id){ UI.tlFocus=null; drawGantt(); renderInsp(); return; }
   if(n.s==null){ tlNote(n.name+' has no start year, so there is nothing to centre the timeline on. Give them a date first.'); return; }
   const fs=n.s, fe=(n.e!=null&&n.e>n.s)?n.e:n.s, len=Math.max(fe-fs,20), pad=Math.max(len*1.1,45);
+  if(!UI.tlFocus) UI.tlBnMin=false;
   UI.tlFocus=id; UI.tlFocusK=kind; UI.tl={t0:fs-pad,t1:fe+pad}; UI.tlScroll=true; drawGantt(); renderInsp();
 }
 /* Connections drawn between bars: an arrow from parent to child, a red line between spouses, a faint dotted line for other links.
@@ -1106,8 +1113,12 @@ function drawGantt(){
   $('#ghead').style.paddingRight=Math.max(0,body.offsetWidth-body.clientWidth)+'px';
   if(fo&&UI.tlScroll){ UI.tlScroll=false; body.scrollTop=Math.max(0,fo.R*RH+RH/2-vh/2); }
   const bn=$('#tlBanner'), F=UI.tlFocus&&(UI.tlFocusK==='event'?M.events:M.nodes).get(UI.tlFocus);
+  bn.removeAttribute('data-act'); bn.removeAttribute('title'); bn.classList.remove('min');
   if(UI.tlMsg){ bn.hidden=false; bn.innerHTML=esc(UI.tlMsg); }
-  else if(F&&fo){ bn.hidden=false; bn.innerHTML='Centred on <b>'+esc(F.name)+'</b> <span class="sub">'+esc(spanText(F))+'</span><span class="sub">Faded: no shared years and not closely related</span><button class="btn sm" data-act="tl-unfocus">Show everyone</button>'; }
+  else if(F&&fo){ bn.hidden=false; bn.dataset.act='tl-bn'; bn.title=UI.tlBnMin?'Click to expand':'Click to shrink to one line'; bn.classList.toggle('min',UI.tlBnMin);
+    bn.innerHTML=UI.tlBnMin
+      ? '<button class="bn-tg" data-act="tl-bn" aria-expanded="false" aria-label="Show the full message: timeline centred on '+esc(F.name)+'">Centred on <b>'+esc(F.name)+'</b><span class="chev" aria-hidden="true">▾</span></button>'
+      : '<button class="bn-tg" data-act="tl-bn" aria-expanded="true" aria-label="Shrink this message to one line"><span class="chev" aria-hidden="true">▴</span></button>Centred on <b>'+esc(F.name)+'</b> <span class="sub">'+esc(spanText(F))+'</span><span class="sub">Faded: no shared years and not closely related</span><button class="btn sm" data-act="tl-unfocus">Show everyone</button>'; }
   else if(UI.famFocus&&M.famById.has(UI.famFocus)){ const gf=M.famById.get(UI.famFocus); bn.hidden=false; bn.innerHTML='Highlighting <b>'+esc(gf.name)+'</b> <span class="sub">'+(M.fam.get(gf.id)||new Set()).size+' people. Everyone else is faded.</span><button class="btn sm" data-act="fam-focus" data-id="'+gf.id+'">Show everyone</button>'; }
   else bn.hidden=true;
   const empty=$('#gempty'); if(empty) empty.remove();
@@ -1573,6 +1584,7 @@ function act(a,b,e){
     case 'pack': { UI.pack=!UI.pack; b.classList.toggle('on',UI.pack); b.setAttribute('aria-pressed',UI.pack); savePrefs(); drawTree(); if(UI.kind==='node'&&UI.sel) centerOn(UI.sel); else fitTree(); break; }
     case 'tl-links': UI.tlLinks=!UI.tlLinks; savePrefs(); drawGantt(); break;
     case 'tl-unfocus': UI.tlFocus=null; drawGantt(); renderInsp(); break;
+    case 'tl-bn': { UI.tlBnMin=!UI.tlBnMin; drawGantt(); if(e&&e.detail===0){ const t=$('#tlBanner .bn-tg'); if(t) t.focus(); } break; }
     case 'focus': { if(!UI.sel) break; if(UI.view==='timeline'){ tlFocusOn(UI.sel,UI.kind); break; } if(UI.kind!=='node') break; const keep=new Set([UI.sel].concat(ancestors(UI.sel)));
       COL=new Set(S.nodes.filter(n=>(M.kids.get(n.id)||[]).length&&!keep.has(n.id)).map(n=>n.id)); document.body.classList.remove('insp-open'); drawTree(); centerOn(UI.sel,.9); save(); break; }
     case 'load-text': try{ stageImport(JSON.parse($('#dlgText').value),'the pasted text'); }catch(err){ $('#dlgMsg').textContent='Could not load: '+err.message; } break;
