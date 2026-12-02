@@ -83,6 +83,7 @@ input[type=color]{width:34px;height:28px;padding:1px;border:1px solid var(--line
 #secFams>*{flex:none}
 #secFams>.fl{flex:1 1 auto;min-height:72px;max-height:none;overflow-y:auto;overscroll-behavior:auto}
 .frow.ctx .nm{opacity:.55}
+.row-btn .hid{font:11px var(--font-mono);color:var(--accent);background:var(--accent-soft);border-radius:999px;padding:0 6px;flex:none}
 .row-btn{display:flex;align-items:center;gap:8px;text-align:left;border:0;background:transparent;padding:5px 6px;border-radius:6px;cursor:pointer;width:100%;min-width:0}
 .row-btn:hover{background:var(--panel2)}
 .row-btn.on{background:var(--accent-soft)}
@@ -1245,11 +1246,15 @@ function famListHTML(){
   kids.forEach(l=>l.sort((x,y)=>x.name.localeCompare(y.name,undefined,{numeric:true,sensitivity:'base'})||(x.id<y.id?-1:1)));
   const self=f=>!q||f.name.toLowerCase().indexOf(q)>=0, memo=new Map();
   const keep=f=>{ if(!memo.has(f.id)){ memo.set(f.id,false); memo.set(f.id,self(f)||(kids.get(f.id)||[]).some(keep)); } return memo.get(f.id); };
+  /* A group folded into one name also tucks away the groups nested inside it, so the list can be browsed by opening only the branch you want.
+     While searching, nothing is tucked away, so a match is never hidden. */
+  const nest=f=>(kids.get(f.id)||[]).reduce((n,c)=>n+1+nest(c),0);
   let rows='', hits=0; const walk=(pr,d)=>{ (kids.get(pr)||[]).forEach(f=>{ if(!keep(f)) return; const col=S.famCollapsed.includes(f.id), me=self(f); if(me) hits++;
-    rows+='<div class="frow'+(me?'':' ctx')+'" style="padding-left:'+Math.min(d,5)*14+'px"><button class="row-btn'+(UI.fFam===f.id?' on':'')+'" data-act="fam-hl" data-id="'+f.id+'" title="Highlight this group"><i class="dot" style="--c:'+esc(f.color)+'"></i><span class="nm">'+esc(f.name)+'</span><span class="ct">'+M.fam.get(f.id).size+'</span></button>'
+    const tucked=!q&&col?nest(f):0;
+    rows+='<div class="frow'+(me?'':' ctx')+'" style="padding-left:'+Math.min(d,5)*14+'px"><button class="row-btn'+(UI.fFam===f.id?' on':'')+'" data-act="fam-hl" data-id="'+f.id+'" title="Highlight this group"><i class="dot" style="--c:'+esc(f.color)+'"></i><span class="nm">'+esc(f.name)+'</span>'+(tucked?'<span class="hid" title="'+tucked+' nested group'+(tucked>1?'s':'')+' tucked away. Unfold to show them.">+'+tucked+'</span>':'')+'<span class="ct">'+M.fam.get(f.id).size+'</span></button>'
       +'<button class="icon fi'+(col?' on':'')+'" data-act="fam-col" data-id="'+f.id+'" aria-label="Fold '+esc(f.name)+' into one name" title="Fold into one name">'+ICO_FOLD+'</button>'
       +'<button class="icon fi'+(UI.famFocus===f.id?' on':'')+'" data-act="fam-focus" data-id="'+f.id+'" aria-label="Show only '+esc(f.name)+'" title="Show only this group">'+ICO_ONLY+'</button>'
-      +'<button class="icon fi" data-act="fam-edit" data-id="'+f.id+'" aria-label="Edit '+esc(f.name)+'" title="Edit group">&#9998;</button></div>'; walk(f.id,d+1); }); }; walk('',0);
+      +'<button class="icon fi" data-act="fam-edit" data-id="'+f.id+'" aria-label="Edit '+esc(f.name)+'" title="Edit group">&#9998;</button></div>'; if(!tucked) walk(f.id,d+1); }); }; walk('',0);
   if(q&&!hits) rows='<div class="note">No group matches &ldquo;'+esc(UI.famQ.trim())+'&rdquo;.</div>';
   return {rows:rows,hits:hits};
 }

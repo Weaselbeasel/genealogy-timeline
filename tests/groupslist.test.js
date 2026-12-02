@@ -108,3 +108,40 @@ test('typing in the search box does not redraw or move the tree', async () => {
   assert.equal(await p.evaluate(() => JSON.stringify(window.__gtm.UI.tree)), view, 'the view did not move');
   assert.ok((await names(p)).some(n => /moab/i.test(n)), 'and the list found Moabites');
 });
+
+test('folding a group into one name also tucks away the groups nested inside it, and unfolding brings them back', async () => {
+  const p = await open(env); await load(p, nested());
+  assert.ok((await names(p)).includes('Beta') && (await names(p)).includes('aardvark'), 'set-up: nested groups are listed');
+  await p.click('#famList [data-act=fam-col][data-id="1"]'); await p.waitForTimeout(200);          // fold Zed
+  const folded = await names(p);
+  assert.ok(folded.includes('Zed'), 'the folded group itself stays');
+  assert.ok(!folded.includes('Beta') && !folded.includes('aardvark'), 'its nested groups, at any depth, are hidden: ' + folded);
+  assert.ok(folded.includes('Mid') && folded.includes('alpha'), 'other groups are untouched');
+  assert.equal(await p.evaluate(() => document.querySelector('#famList [data-id="1"].row-btn .hid').textContent), '+4', 'a badge counts them: Beta, aardvark and the two Group rows');
+  assert.ok(!folded.includes('Group 2') && !folded.includes('Group 10'), 'groups that start from Zed\'s other child are tucked away too');
+  await p.click('#famList [data-act=fam-col][data-id="1"]'); await p.waitForTimeout(200);          // unfold
+  const shown = await names(p);
+  assert.ok(shown.includes('Beta') && shown.includes('aardvark'), 'unfolding shows them again');
+  assert.equal(await p.evaluate(() => document.querySelectorAll('#famList .hid').length), 0, 'and the badge goes');
+  assert.deepEqual(p.errs, []);
+});
+
+test('a search still finds a group that is tucked away inside a folded group', async () => {
+  const p = await open(env); await load(p, nested());
+  await p.click('#famList [data-act=fam-col][data-id="1"]'); await p.waitForTimeout(200);
+  await p.fill('#famQ', 'aard');
+  const hit = await names(p);
+  assert.ok(hit.includes('aardvark'), 'the match is not hidden by the fold: ' + hit);
+  assert.ok(hit.includes('Zed') && hit.includes('Beta'), 'with the groups it sits inside');
+  await p.fill('#famQ', '');
+  assert.ok(!(await names(p)).includes('aardvark'), 'clearing the search tucks it away again');
+  assert.deepEqual(p.errs, []);
+});
+
+test('folding a middle group tucks only what is inside it', async () => {
+  const p = await open(env); await load(p, nested());
+  await p.click('#famList [data-act=fam-col][data-id="2"]'); await p.waitForTimeout(200);          // fold Beta
+  const l = await names(p);
+  assert.ok(l.includes('Zed') && l.includes('Beta') && !l.includes('aardvark'), 'Zed and Beta stay, aardvark is tucked: ' + l);
+  assert.equal(await p.evaluate(() => document.querySelector('#famList [data-id="2"].row-btn .hid').textContent), '+1');
+});
