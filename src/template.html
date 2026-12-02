@@ -77,7 +77,12 @@ input[type=color]{width:34px;height:28px;padding:1px;border:1px solid var(--line
 /* Lists inside the left panel (groups, circles) grow with their content. They must not be scroll boxes of their own, or the mouse wheel and touchpad stop working while the pointer is over them.
    Any other small list hands the wheel on to the panel when it has nothing left to scroll. */
 .res{overscroll-behavior:auto}
-#secFams .res,#secCircles .res{max-height:none;overflow:visible}
+#secCircles .res{max-height:none;overflow:visible}
+/* Groups: the section is never taller than half the screen. The title, search and fold controls stay put; only the list scrolls. */
+#secFams{max-height:50vh;max-height:50dvh;min-height:0;overflow:hidden}
+#secFams>*{flex:none}
+#secFams>.fl{flex:1 1 auto;min-height:72px;max-height:none;overflow-y:auto;overscroll-behavior:auto}
+.frow.ctx .nm{opacity:.55}
 .row-btn{display:flex;align-items:center;gap:8px;text-align:left;border:0;background:transparent;padding:5px 6px;border-radius:6px;cursor:pointer;width:100%;min-width:0}
 .row-btn:hover{background:var(--panel2)}
 .row-btn.on{background:var(--accent-soft)}
@@ -506,7 +511,7 @@ function save(){ clearTimeout(saveTimer); savePending=true; saveTimer=setTimeout
 /* Never lose the last edit: write straight away when the page is hidden, closed or switched away from. */
 window.addEventListener('pagehide',function(){ if(savePending) saveNow(); });
 document.addEventListener('visibilitychange',function(){ if(document.visibilityState==='hidden'&&savePending) saveNow(); });
-const UI={along:[],fdAlong:[],fdText:'',famTint:true,tlFocus:null,tlBnMin:false,tlFocusK:'node',tlLinks:false,tlScroll:false,tlMsg:'',famLevel:0,famFocus:null,fFam:null,famEdit:null,cols:'gen',dens:'comfortable',pack:true,view:'tree',sel:null,kind:null,q:'',fTag:null,fCircle:null,group:'none',showNodes:true,showEvents:true,gc:{},
+const UI={along:[],fdAlong:[],fdText:'',famTint:true,tlFocus:null,tlBnMin:false,famQ:'',tlFocusK:'node',tlLinks:false,tlScroll:false,tlMsg:'',famLevel:0,famFocus:null,fFam:null,famEdit:null,cols:'gen',dens:'comfortable',pack:true,view:'tree',sel:null,kind:null,q:'',fTag:null,fCircle:null,group:'none',showNodes:true,showEvents:true,gc:{},
   tree:{x:24,y:0,k:.85},tl:{t0:-4090,t1:-1690}};
 
 /* ---------- Groups: editing ---------- */
@@ -1232,19 +1237,39 @@ function renderRail(){
 }
 const ICO_FOLD='<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5 8h6" stroke="currentColor" stroke-width="1.5"/></svg>';
 const ICO_ONLY='<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="8" r="2.2" fill="currentColor"/></svg>';
-function renderFams(){
-  const el=$('#secFams'); if(!el||!M||!M.fam) return; const fs=S.families;
-  const kids=new Map(); fs.forEach(f=>{ const pr=M.famParent.get(f.id)||''; (kids.get(pr)||kids.set(pr,[]).get(pr)).push(f); });
-  let rows=''; const walk=(pr,d)=>{ (kids.get(pr)||[]).forEach(f=>{ const col=S.famCollapsed.includes(f.id);
-    rows+='<div class="frow" style="padding-left:'+Math.min(d,5)*14+'px"><button class="row-btn'+(UI.fFam===f.id?' on':'')+'" data-act="fam-hl" data-id="'+f.id+'" title="Highlight this group"><i class="dot" style="--c:'+esc(f.color)+'"></i><span class="nm">'+esc(f.name)+'</span><span class="ct">'+M.fam.get(f.id).size+'</span></button>'
+/* The groups list: alphabetical inside each level of the nesting, filtered by the search box. A group that does not match is still listed, faded,
+   when something inside it does, so you can see where the match sits. Returns the rows and how many groups matched. */
+function famListHTML(){
+  const fs=S.families, q=(UI.famQ||'').trim().toLowerCase(), kids=new Map();
+  fs.forEach(f=>{ const pr=M.famParent.get(f.id)||''; (kids.get(pr)||kids.set(pr,[]).get(pr)).push(f); });
+  kids.forEach(l=>l.sort((x,y)=>x.name.localeCompare(y.name,undefined,{numeric:true,sensitivity:'base'})||(x.id<y.id?-1:1)));
+  const self=f=>!q||f.name.toLowerCase().indexOf(q)>=0, memo=new Map();
+  const keep=f=>{ if(!memo.has(f.id)){ memo.set(f.id,false); memo.set(f.id,self(f)||(kids.get(f.id)||[]).some(keep)); } return memo.get(f.id); };
+  let rows='', hits=0; const walk=(pr,d)=>{ (kids.get(pr)||[]).forEach(f=>{ if(!keep(f)) return; const col=S.famCollapsed.includes(f.id), me=self(f); if(me) hits++;
+    rows+='<div class="frow'+(me?'':' ctx')+'" style="padding-left:'+Math.min(d,5)*14+'px"><button class="row-btn'+(UI.fFam===f.id?' on':'')+'" data-act="fam-hl" data-id="'+f.id+'" title="Highlight this group"><i class="dot" style="--c:'+esc(f.color)+'"></i><span class="nm">'+esc(f.name)+'</span><span class="ct">'+M.fam.get(f.id).size+'</span></button>'
       +'<button class="icon fi'+(col?' on':'')+'" data-act="fam-col" data-id="'+f.id+'" aria-label="Fold '+esc(f.name)+' into one name" title="Fold into one name">'+ICO_FOLD+'</button>'
       +'<button class="icon fi'+(UI.famFocus===f.id?' on':'')+'" data-act="fam-focus" data-id="'+f.id+'" aria-label="Show only '+esc(f.name)+'" title="Show only this group">'+ICO_ONLY+'</button>'
       +'<button class="icon fi" data-act="fam-edit" data-id="'+f.id+'" aria-label="Edit '+esc(f.name)+'" title="Edit group">&#9998;</button></div>'; walk(f.id,d+1); }); }; walk('',0);
+  if(q&&!hits) rows='<div class="note">No group matches &ldquo;'+esc(UI.famQ.trim())+'&rdquo;.</div>';
+  return {rows:rows,hits:hits};
+}
+function famCountText(h){ const q=(UI.famQ||'').trim(); return q?(h+' of '+S.families.length+' groups'):''; }
+function updateFamList(){
+  const list=$('#famList'); if(!list||!M||!M.fam) return; const r=famListHTML();
+  list.innerHTML=r.rows; list.scrollTop=0; const c=$('#famCount'); if(c) c.textContent=famCountText(r.hits);
+}
+function renderFams(){
+  const el=$('#secFams'); if(!el||!M||!M.fam) return; const fs=S.families;
+  const old=$('#famList'), st=old?old.scrollTop:0, ae=document.activeElement, caret=ae&&ae.id==='famQ'?[ae.selectionStart,ae.selectionEnd]:null;
+  const r=famListHTML();
   const maxD=fs.reduce((m,f)=>Math.max(m,M.famDepth.get(f.id)||1),0);
   let lv='<option value="0">Show everyone</option>'; for(let i=1;i<=maxD;i++) lv+='<option value="'+i+'"'+(UI.famLevel===i?' selected':'')+'>Fold groups at level '+i+'</option>';
   el.innerHTML='<div class="row" style="align-items:center"><h2 style="flex:1;margin:0">Groups</h2><button class="btn sm" data-act="fam-new">+ New</button></div>'
-    +(fs.length?'<div class="res" style="max-height:none">'+rows+'</div><div class="row" style="align-items:center"><select id="famLvl" aria-label="Fold groups by level" style="flex:1;min-width:0">'+lv+'</select><label class="note" style="margin:0;display:flex;gap:4px;align-items:center"><input type="checkbox" id="famTint"'+(UI.famTint?' checked':'')+'>Tint</label></div>'
+    +(fs.length?'<input type="search" id="famQ" placeholder="Search groups" autocomplete="off" aria-label="Search groups" value="'+esc(UI.famQ||'')+'"><div class="note" id="famCount" style="margin:-2px 0 0">'+famCountText(r.hits)+'</div>'
+      +'<div class="res fl" id="famList">'+r.rows+'</div><div class="row" style="align-items:center"><select id="famLvl" aria-label="Fold groups by level" style="flex:1;min-width:0">'+lv+'</select><label class="note" style="margin:0;display:flex;gap:4px;align-items:center"><input type="checkbox" id="famTint"'+(UI.famTint?' checked':'')+'>Tint</label></div>'
       :'<div class="note">A group is a label for everyone descended from a starting person, such as all descendants of Jacob. Name it however suits you: a family, a tribe, a house. Add one with + New.</div>');
+  const nl=$('#famList'); if(nl) nl.scrollTop=st;
+  if(caret){ const i=$('#famQ'); if(i){ i.focus(); try{ i.setSelectionRange(caret[0],caret[1]); }catch(_){} } }
 }
 function renderResults(){
   const el=$('#qres'); if(!UI.q){ el.innerHTML=''; return; }
@@ -1631,6 +1656,8 @@ $('#famDlg').addEventListener('change',e=>{ const t=e.target, f=famById(UI.famEd
   else if(t.id==='famColor'){ f.color=t.value; renderRail(); drawTree(); save(); }
   else if(t.id==='famParent'){ if(t.value==='auto') delete f.parent; else if(t.value==='none') f.parent=''; else f.parent=t.value; famChanged(); } });
 $('#famDlg').addEventListener('click',e=>{ if(e.target.id==='famDlg'){ $('#famDlg').hidden=true; UI.famEdit=null; } });
+$('#secFams').addEventListener('input',e=>{ if(e.target.id==='famQ'){ UI.famQ=e.target.value; updateFamList(); } });
+$('#secFams').addEventListener('keydown',e=>{ if(e.target.id==='famQ'&&e.key==='Escape'&&e.target.value){ e.target.value=''; UI.famQ=''; updateFamList(); e.stopPropagation(); } });
 $('#secFams').addEventListener('change',e=>{ const t=e.target; if(t.id==='famLvl'){ UI.famLevel=+t.value||0; drawTree(); if(UI.famLevel||!centerOnGroup(UI.lastFam)) fitTree(); } else if(t.id==='famTint'){ UI.famTint=t.checked; drawTree(); } });
 $('#insp').addEventListener('change',e=>{ if(e.target.id==='famJoin'&&e.target.value){ const f=famById(e.target.value); const id=UI.sel; if(f&&id){ f.excl=f.excl.filter(x=>x!==id); if(!(M.fam.get(f.id)||new Set()).has(id)||true){ if(!f.manual.includes(id)) f.manual.push(id); } famChanged(); } } });
 document.addEventListener('keydown',e=>{ if(e.key==='Escape'){ if(PEND){ PEND=null; renderConfirm(); } $('#dlg').hidden=true; $('#famDlg').hidden=true; UI.famEdit=null; document.body.classList.remove('rail-open'); } });

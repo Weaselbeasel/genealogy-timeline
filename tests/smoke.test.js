@@ -60,13 +60,16 @@ test('the left panel scrolls with the wheel or touchpad wherever the pointer is:
   const p = await open(env, { w: 1300, h: 800 });
   await load(p, fixture('bible-current.json')); await p.waitForTimeout(300);
   const range = await p.evaluate(() => { const s = document.querySelector('#rail .scroll'); return s.scrollHeight - s.clientHeight; });
-  assert.ok(range > 1000, 'set-up: the panel is much longer than the screen');
+  assert.ok(range > 250, 'set-up: the panel is longer than the screen (' + range + 'px)');
   const stuck = [];
-  for (const from of [0, 500, 1000]) for (let y = 60; y < 780; y += 40) {
-    await p.evaluate(s => { document.querySelector('#rail .scroll').scrollTop = s; }, from);
+  for (const from of [0, Math.floor(range / 3)]) for (let y = 60; y < 780; y += 40) {
+    await p.evaluate(s => { document.querySelector('#rail .scroll').scrollTop = s; document.querySelector('#famList').scrollTop = 0; }, from);
+    // Work out what is under the pointer before wheeling, because the panel moves afterwards.
+    const where = await p.evaluate(([x, yy]) => { const e = document.elementFromPoint(x, yy), sec = e && e.closest('.sec'); return { inList: !!(e && e.closest('#famList')), name: (sec && sec.id || 'panel') + ' at ' + yy }; }, [110, y]);
     await p.mouse.move(110, y); await p.mouse.wheel(0, 120); await p.waitForTimeout(100);
-    const now = await p.evaluate(() => document.querySelector('#rail .scroll').scrollTop);
-    if (now <= from) stuck.push(await p.evaluate(([x, yy]) => { const e = document.elementFromPoint(x, yy), sec = e.closest('.sec'); return (sec && sec.id || 'panel') + ' at ' + yy; }, [110, y]) + ' (from ' + from + ')');
+    // Over the groups list the list itself scrolls first; everywhere else the panel does.
+    const moved = await p.evaluate(([inList, f]) => inList ? document.querySelector('#famList').scrollTop > 0 : document.querySelector('#rail .scroll').scrollTop > f, [where.inList, from]);
+    if (!moved) stuck.push(where.name + ' (from ' + from + ')');
   }
   assert.deepEqual(stuck, [], 'the wheel did nothing over: ' + stuck.join('; '));
   assert.deepEqual(p.errs, []);
