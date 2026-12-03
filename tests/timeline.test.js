@@ -1,7 +1,7 @@
 /* The timeline packs bars into shared rows; no two bars or names may touch, and the focus, arrow and fade features must work. */
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { start, open, fixture, load, node, blankData, rng } = require('./helpers');
+const { start, open, fixture, load, node, blankData, rng, settle } = require('./helpers');
 
 let env;
 before(async () => {
@@ -71,7 +71,7 @@ test('500 people and 30 events pack without overlap in every Group by option, in
     const p = await open(env, { scheme });
     await load(p, manyPeople());
     await p.click('#tabTl');
-    await p.waitForTimeout(300);
+    await settle(p);
     const modes = await p.evaluate(() => [...document.querySelector('#grp').options].map(o => o.value));
     assert.deepEqual(modes, ['none', 'lane', 'circle', 'group', 'lineage'], 'the Group by choices');
     assert.equal(await p.evaluate(() => document.querySelector('#grp').value), 'none', 'Nothing is the default');
@@ -81,7 +81,7 @@ test('500 people and 30 events pack without overlap in every Group by option, in
         s.value = v;
         s.dispatchEvent(new Event('change'));
       }, m);
-      await p.waitForTimeout(200);
+      await settle(p);
       const r = await p.evaluate(CHECK);
       assert.ok(r.items > 0, scheme + '/' + m + ' draws bars');
       assert.equal(r.bad, 0, scheme + '/' + m + ': ' + r.bad + ' bars or names touch');
@@ -94,12 +94,12 @@ test('focus on a person keeps rows clean and fades the unrelated; Show everyone 
   const p = await open(env);
   await load(p, fixture('bible-current.json'));
   await p.click('#tabTl');
-  await p.waitForTimeout(300);
+  await settle(p);
   const id = await p.evaluate(() => window.__gtm.S().nodes.find(n => n.name === 'Abraham').id);
   await p.evaluate(i => window.__gtm.select('node', i, true), id);
-  await p.waitForTimeout(150);
+  await settle(p);
   await p.click('#insp [data-act=focus]');
-  await p.waitForTimeout(300);
+  await settle(p);
   const r = await p.evaluate(CHECK);
   assert.equal(r.bad, 0);
   assert.equal(
@@ -113,7 +113,7 @@ test('focus on a person keeps rows clean and fades the unrelated; Show everyone 
     'the banner explains the focus'
   );
   await p.click('#insp [data-act=focus]');
-  await p.waitForTimeout(200);
+  await settle(p);
   assert.equal(await p.evaluate(() => document.querySelector('#tlBanner').hidden), true);
   assert.deepEqual(p.errs, []);
 });
@@ -122,12 +122,12 @@ test('focus works on an event too', async () => {
   const p = await open(env);
   await load(p, fixture('bible-current.json'));
   await p.click('#tabTl');
-  await p.waitForTimeout(300);
+  await settle(p);
   const id = await p.evaluate(() => window.__gtm.S().events.find(e => /Deluge/.test(e.name)).id);
   await p.evaluate(i => window.__gtm.select('event', i, true), id);
-  await p.waitForTimeout(150);
+  await settle(p);
   await p.click('#insp [data-act=focus]');
-  await p.waitForTimeout(300);
+  await settle(p);
   assert.equal(await p.evaluate(() => document.querySelectorAll('#gchart .it.foc').length), 1);
   assert.equal(await p.evaluate(() => !document.querySelector('#tlBanner').hidden), true);
   assert.deepEqual(p.errs, []);
@@ -158,7 +158,7 @@ test('connection arrows: parent to child, a plain red line for spouses, and a to
   );
   await p.click('#tabTl');
   await p.click('[data-act=g-fit]');
-  await p.waitForTimeout(200);
+  await settle(p);
   const cnt = () =>
     p.evaluate(() => ({
       all: document.querySelectorAll('#gchart .tl-ar path').length,
@@ -167,7 +167,7 @@ test('connection arrows: parent to child, a plain red line for spouses, and a to
     }));
   assert.equal((await cnt()).all, 0, 'no arrows until something is selected');
   await p.click('#btnLinks');
-  await p.waitForTimeout(200);
+  await settle(p);
   const all = await cnt();
   assert.equal(all.pc, 8, 'four parent-to-child arrows, each drawn as a line plus a head');
   assert.equal(all.spouse, 2, 'two spouse lines, one path each so no arrowheads');
@@ -187,10 +187,10 @@ test('connection arrows for a selected person only', async () => {
   const p = await open(env);
   await load(p, fixture('bible-current.json'));
   await p.click('#tabTl');
-  await p.waitForTimeout(300);
+  await settle(p);
   const id = await p.evaluate(() => window.__gtm.S().nodes.find(n => n.name === 'Abraham').id);
   await p.evaluate(i => window.__gtm.select('node', i, true), id);
-  await p.waitForTimeout(200);
+  await settle(p);
   const some = await p.evaluate(() => document.querySelectorAll('#gchart .tl-ar path').length);
   assert.ok(some > 0, 'the selected person shows their connections');
   assert.deepEqual(p.errs, []);
@@ -200,14 +200,14 @@ test('the focus banner shrinks to one line when clicked, and expands again', asy
   const p = await open(env, { w: 390, h: 800 });
   await load(p, fixture('bible-current.json'));
   await p.click('#tabTl');
-  await p.waitForTimeout(300);
+  await settle(p);
   const id = await p.evaluate(() => window.__gtm.S().nodes.find(n => n.name === 'Abraham').id);
   await p.evaluate(i => window.__gtm.select('node', i, true), id);
-  await p.waitForTimeout(150);
+  await settle(p);
   await p.click('#insp [data-act=focus]');
-  await p.waitForTimeout(300);
+  await settle(p);
   await p.click('#insp [data-act=close-insp]');
-  await p.waitForTimeout(300); // on a phone the details panel covers the screen
+  await settle(p); // on a phone the details panel covers the screen
   const info = () =>
     p.evaluate(() => {
       const b = document.querySelector('#tlBanner'),
@@ -220,7 +220,7 @@ test('the focus banner shrinks to one line when clicked, and expands again', asy
         min: b.classList.contains('min'),
         unf: !!b.querySelector('[data-act=tl-unfocus]'),
         sc: document.querySelector('#gbody').scrollTop,
-        focused: window.__gtm.UI.tlFocus,
+        focused: window.__gtm.UI.timelineFocusId,
       };
     });
   const wide = await info();
@@ -229,7 +229,7 @@ test('the focus banner shrinks to one line when clicked, and expands again', asy
   assert.match(wide.text, /^▴?\s*Centred on Abraham/);
 
   await p.click('#tlBanner .sub');
-  await p.waitForTimeout(150); // click the text, not a button
+  await settle(p); // click the text, not a button
   const one = await info();
   assert.equal(one.min, true, 'one line');
   assert.equal(one.text.replace(/[▴▾]/g, '').trim(), 'Centred on Abraham');
@@ -240,7 +240,7 @@ test('the focus banner shrinks to one line when clicked, and expands again', asy
   assert.equal(one.focused, wide.focused, 'still focused');
 
   await p.click('#tlBanner');
-  await p.waitForTimeout(150); // click it again to expand
+  await settle(p); // click it again to expand
   const back = await info();
   assert.equal(back.min, false);
   assert.ok(back.unf);
@@ -248,7 +248,7 @@ test('the focus banner shrinks to one line when clicked, and expands again', asy
 
   await p.focus('#tlBanner .bn-tg');
   await p.keyboard.press('Enter');
-  await p.waitForTimeout(150);
+  await settle(p);
   assert.equal((await info()).min, true, 'the keyboard works too');
   assert.equal(
     await p.evaluate(() => document.activeElement && document.activeElement.classList.contains('bn-tg')),
@@ -256,11 +256,11 @@ test('the focus banner shrinks to one line when clicked, and expands again', asy
     'focus stays on the toggle'
   );
   await p.keyboard.press('Enter');
-  await p.waitForTimeout(150);
+  await settle(p);
   assert.equal((await info()).min, false);
 
   await p.click('#tlBanner [data-act=tl-unfocus]');
-  await p.waitForTimeout(150);
+  await settle(p);
   assert.equal(await p.evaluate(() => document.querySelector('#tlBanner').hidden), true, 'Show everyone still works');
   assert.deepEqual(p.errs, []);
 });

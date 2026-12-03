@@ -2,7 +2,7 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs'),
   path = require('path');
-const { start, open, fixture, load, state, ROOT } = require('./helpers');
+const { start, open, fixture, load, state, ROOT, settle } = require('./helpers');
 
 let env;
 before(async () => {
@@ -22,7 +22,7 @@ test('a blank start loads with no errors and shows the empty hint', async () => 
 
 test('it works offline: nothing is requested from outside the site', async () => {
   const p = await open(env);
-  await p.waitForTimeout(400);
+  await settle(p);
   assert.deepEqual(p.external, []);
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   assert.ok(
@@ -36,11 +36,11 @@ test('the Bible example loads in both views and switches between them', async ()
   await load(p, fixture('bible-current.json'));
   assert.equal((await state(p)).nodes, 711);
   await p.click('#tabTl');
-  await p.waitForTimeout(300);
+  await settle(p);
   assert.equal(await p.evaluate(() => window.__gtm.UI.view), 'timeline');
   assert.ok((await p.evaluate(() => document.querySelectorAll('#gchart .it').length)) > 0, 'timeline draws bars');
   await p.click('#tabTree');
-  await p.waitForTimeout(300);
+  await settle(p);
   assert.equal(await p.evaluate(() => window.__gtm.UI.view), 'tree');
   assert.ok((await p.evaluate(() => document.querySelectorAll('#gNodes .nd').length)) > 0, 'tree draws people');
   assert.deepEqual(p.errs, []);
@@ -51,7 +51,7 @@ test('install files are consistent', () => {
   assert.ok(man.name && man.start_url !== undefined && man.icons.length);
   for (const i of man.icons) assert.ok(fs.existsSync(path.join(ROOT, i.src)), 'missing icon ' + i.src);
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  assert.match(sw, /const V='gtm-[0-9a-f]{10}';/, 'sw cache name is the build hash');
+  assert.match(sw, /const CACHE_NAME = 'gtm-[0-9a-f]{10}';/, 'sw cache name is the build hash');
   for (const f of sw
     .match(/'\.\/[^']*'/g)
     .map(s => s.slice(3, -1))
@@ -86,7 +86,7 @@ test('the left panel lists Groups, then Circles, then Tags, then Lines', async (
 test('the left panel scrolls with the wheel or touchpad wherever the pointer is: groups, circles, tags and lines', async () => {
   const p = await open(env, { w: 1300, h: 800 });
   await load(p, fixture('bible-current.json'));
-  await p.waitForTimeout(300);
+  await settle(p);
   const range = await p.evaluate(() => {
     const s = document.querySelector('#rail .scroll');
     return s.scrollHeight - s.clientHeight;
@@ -110,7 +110,7 @@ test('the left panel scrolls with the wheel or touchpad wherever the pointer is:
       );
       await p.mouse.move(110, y);
       await p.mouse.wheel(0, 120);
-      await p.waitForTimeout(100);
+      await settle(p);
       // Over the groups list the list itself scrolls first; everywhere else the panel does.
       const moved = await p.evaluate(
         ([inList, f]) =>

@@ -1,373 +1,429 @@
-/* ---------- Index ---------- */
+/* Lookups rebuilt from `state` after every change: who hangs under whom in the drawn tree, group membership and date
+   problems. Nothing here is saved. */
+
+/**
+ * @typedef {object} Index
+ * @property {Map<string, Person>} nodes
+ * @property {Map<string, TimelineEvent>} events
+ * @property {Map<string, object>} tags
+ * @property {Map<string, object>} circles
+ * @property {Map<string, Edge[]>} edgesOf every usable edge touching a person
+ * @property {Map<string, string>} parentOf the person each person hangs under in the drawn tree
+ * @property {Map<string, string[]>} childrenOf the reverse of parentOf
+ * @property {Map<string, string>} placementOf how each person hangs under their tree parent (TREE_PLACEMENT)
+ * @property {Set<string>} treeEdgeIds edges drawn as tree branches; the rest are drawn as cross links
+ * @property {Map<string, Set<string>>} groupMembers
+ * @property {Map<string, string[]>} groupsOf every group a person is in, most specific first
+ * @property {Map<string, string>} mainGroupOf the most specific group a person is in
+ * @property {Map<string, string|null>} groupParentOf the group each group sits inside
+ * @property {Map<string, number>} groupDepthOf nesting level, 1 for a top-level group
+ * @property {Map<string, Group>} groupsById
+ * @property {Array<[string, string]>} censusLinks [first starting person, person added by hand] pairs
+ * @property {{edge: string, parent: string, child: string}[]} dateIssues children dated before a parent
+ * @property {Map<string, string[]>} dateIssuesOf messages per person
+ * @property {Set<string>} dateIssueEdges
+ * @property {Set<string>} dateIssuePeople the children in dateIssues
+ */
+/** @type {Index} */
 let index;
+
+/** How many times the side-link pass repeats while people are still being attached. */
+const MAX_ATTACH_PASSES = 50;
+/** How many separate trees one round of joining may merge into the main one. */
+const MAX_JOINS_PER_ROUND = 60;
+/** Round 1 joins trees to the largest; round 2 also joins smaller trees to each other. */
+const JOIN_ROUNDS = 2;
+const MAX_GROUP_NESTING = 30;
+
+/** An edge between two different people who both exist. */
+const isUsableEdge = edge => index.nodes.has(edge.a) && index.nodes.has(edge.b) && edge.a !== edge.b;
+
 function reindex() {
-  index = {
+  index = buildLookups();
+  assignTreeParents();
+  joinSeparateTrees();
+  computeGroups();
+  findDateIssues();
+}
+
+function buildLookups() {
+  const lookups = {
     nodes: new Map(),
     events: new Map(),
     tags: new Map(),
     circles: new Map(),
-    kids: new Map(),
-    par: new Map(),
-    treeEdge: new Set(),
-    inc: new Map(),
+    childrenOf: new Map(),
+    parentOf: new Map(),
+    treeEdgeIds: new Set(),
+    edgesOf: new Map(),
+    placementOf: new Map(),
   };
-  state.nodes.forEach(n => index.nodes.set(n.id, n));
-  state.events.forEach(e => index.events.set(e.id, e));
-  state.tags.forEach(t => index.tags.set(t.id, t));
-  state.circles.forEach(c => index.circles.set(c.id, c));
-  const valid = e => index.nodes.has(e.a) && index.nodes.has(e.b) && e.a !== e.b;
-  state.edges.forEach(e => {
-    if (!valid(e)) return;
-    (index.inc.get(e.a) || index.inc.set(e.a, []).get(e.a)).push(e);
-    (index.inc.get(e.b) || index.inc.set(e.b, []).get(e.b)).push(e);
+  state.nodes.forEach(n => lookups.nodes.set(n.id, n));
+  state.events.forEach(e => lookups.events.set(e.id, e));
+  state.tags.forEach(t => lookups.tags.set(t.id, t));
+  state.circles.forEach(c => lookups.circles.set(c.id, c));
+  state.edges.forEach(edge => {
+    if (!lookups.nodes.has(edge.a) || !lookups.nodes.has(edge.b) || edge.a === edge.b) return;
+    listIn(lookups.edgesOf, edge.a).push(edge);
+    listIn(lookups.edgesOf, edge.b).push(edge);
   });
-  index.treeType = new Map();
-  const canAdopt = (p, c) => {
-    if (p === c || index.par.has(c)) return false;
-    let x = p,
-      g = 0;
-    while (x && g++ < 500) {
-      if (x === c) return false;
-      x = index.par.get(x);
-    }
-    return true;
-  };
-  const take = (e, p, c) => {
-    index.par.set(c, p);
-    index.treeEdge.add(e.id);
-    index.treeType.set(c, e.type);
-    (index.kids.get(p) || index.kids.set(p, []).get(p)).push(c);
-  };
-  /* 1. Blood parents first. */
-  state.edges.forEach(e => {
-    if (valid(e) && e.type === 'child' && canAdopt(e.a, e.b)) take(e, e.a, e.b);
+  return lookups;
+}
+
+/** child may hang under parent: it has no tree parent yet and parent is not already below it. */
+function canAdopt(parent, child) {
+  if (parent === child || index.parentOf.has(child)) return false;
+  let x = parent,
+    steps = 0;
+  while (x && steps++ < MAX_TREE_DEPTH) {
+    if (x === child) return false;
+    x = index.parentOf.get(x);
+  }
+  return true;
+}
+function hangUnder(edge, parent, child) {
+  index.parentOf.set(child, parent);
+  index.treeEdgeIds.add(edge.id);
+  index.placementOf.set(child, edge.type);
+  listIn(index.childrenOf, parent).push(child);
+}
+function hangByType(type) {
+  state.edges.forEach(edge => {
+    if (isUsableEdge(edge) && edge.type === type && canAdopt(edge.a, edge.b)) hangUnder(edge, edge.a, edge.b);
   });
-  /* A descendant (some generations down, not necessarily a child) hangs under their ancestor the same way. */
-  state.edges.forEach(e => {
-    if (valid(e) && e.type === 'descendant' && canAdopt(e.a, e.b)) take(e, e.a, e.b);
-  });
-  /* 2. Anyone still parentless who is tied to the tree by a spouse or other link hangs beside that person, so in-laws
-        sit next to their partner instead of floating off as a separate root. Repeats until nothing more can attach. */
-  const attach = needAnchorParent => {
-    let any = true,
-      guard = 0;
-    while (any && guard++ < 50) {
-      any = false;
-      state.edges.forEach(e => {
-        if (!valid(e) || (e.type !== 'spouse' && e.type !== 'link')) return;
-        const aP = index.par.has(e.a),
-          bP = index.par.has(e.b);
-        if (!bP && (aP || !needAnchorParent) && canAdopt(e.a, e.b) && (aP || !index.par.has(e.b))) {
-          if (needAnchorParent && !aP) return;
-          take(e, e.a, e.b);
-          any = true;
-        } else if (!aP && (bP || !needAnchorParent) && canAdopt(e.b, e.a)) {
-          if (needAnchorParent && !bP) return;
-          take(e, e.b, e.a);
-          any = true;
-        }
-      });
-    }
-  };
-  attach(true);
-  state.edges.forEach(e => {
-    if (valid(e) && e.type === 'legal' && canAdopt(e.a, e.b)) take(e, e.a, e.b);
-  });
-  attach(true);
-  attach(false);
-  /* 3. A married-in person who has known parents (Adah and her father Elon) sits in a separate family tree. Join the two:
-        flip that family around so the connected person hangs beside their partner and their own parents and
-        siblings fan out from them as earlier generations, instead of floating as a second root. */
+}
+
+/** Anyone still parentless who is tied to the tree by a spouse or other link hangs beside that person, so in-laws sit
+    next to their partner instead of floating off as a separate root. Repeats until nothing more can attach.
+    @param {boolean} onlyBesidePlaced attach only to someone who already hangs under somebody */
+function attachSideLinks(onlyBesidePlaced) {
+  let attached = true,
+    passes = 0;
+  while (attached && passes++ < MAX_ATTACH_PASSES) {
+    attached = false;
+    state.edges.forEach(edge => {
+      if (!isUsableEdge(edge) || !isSideLink(edge.type)) return;
+      const aPlaced = index.parentOf.has(edge.a),
+        bPlaced = index.parentOf.has(edge.b);
+      if (!bPlaced && (aPlaced || !onlyBesidePlaced) && canAdopt(edge.a, edge.b)) {
+        hangUnder(edge, edge.a, edge.b);
+        attached = true;
+      } else if (!aPlaced && (bPlaced || !onlyBesidePlaced) && canAdopt(edge.b, edge.a)) {
+        hangUnder(edge, edge.b, edge.a);
+        attached = true;
+      }
+    });
+  }
+}
+
+/** Picks one tree parent for everyone it can, strongest connection first. */
+function assignTreeParents() {
+  /* Blood parents first. A descendant (some generations down) hangs under their ancestor the same way. */
+  hangByType(EDGE_TYPE.CHILD);
+  hangByType(EDGE_TYPE.DESCENDANT);
+  attachSideLinks(true);
+  hangByType(EDGE_TYPE.LEGAL);
+  attachSideLinks(true);
+  attachSideLinks(false);
+}
+
+/** A married-in person who has known parents (say Adah and her father Elon) sits in a separate family tree. Join the
+    two: flip that family around so the connected person hangs beside their partner, and their own parents and
+    siblings fan out from them as earlier generations, instead of floating as a second root. */
+function joinSeparateTrees() {
   const rootOf = id => {
     let x = id,
-      g = 0;
-    while (index.par.has(x) && g++ < 900) x = index.par.get(x);
+      steps = 0;
+    while (index.parentOf.has(x) && steps++ < MAX_TREE_DEPTH) x = index.parentOf.get(x);
     return x;
   };
-  const szMemo = new Map();
-  const sz = id => {
-    if (szMemo.has(id)) return szMemo.get(id);
-    let c = 1;
-    (index.kids.get(id) || []).forEach(k => {
-      c += sz(k);
+  const sizeCache = new Map();
+  const subtreeSize = id => {
+    if (sizeCache.has(id)) return sizeCache.get(id);
+    let size = 1;
+    (index.childrenOf.get(id) || []).forEach(child => {
+      size += subtreeSize(child);
     });
-    szMemo.set(id, c);
-    return c;
+    sizeCache.set(id, size);
+    return size;
   };
-  const revT = ty => (ty === 'child' || ty === 'legal' || ty === 'descendant' ? 'reverse' : ty);
-  const reroot = (e, X, Y) => {
-    const path = [X];
-    let x = X,
-      g = 0;
-    while (index.par.has(x) && g++ < 900) {
-      x = index.par.get(x);
+  const reversedPlacement = placement => (isDescentLink(placement) ? TREE_PLACEMENT.REVERSE : placement);
+  /* Hang `person` under `newParent` through `edge`, turning the path above `person` upside down. */
+  const reroot = (edge, person, newParent) => {
+    const path = [person];
+    let x = person,
+      steps = 0;
+    while (index.parentOf.has(x) && steps++ < MAX_TREE_DEPTH) {
+      x = index.parentOf.get(x);
       path.push(x);
     }
-    const old = path.map(n => index.treeType.get(n));
+    const oldPlacements = path.map(id => index.placementOf.get(id));
     for (let i = 0; i < path.length - 1; i++) {
-      const k = index.kids.get(path[i + 1]);
-      if (k) {
-        const j = k.indexOf(path[i]);
-        if (j >= 0) k.splice(j, 1);
+      const siblings = index.childrenOf.get(path[i + 1]);
+      if (siblings) {
+        const at = siblings.indexOf(path[i]);
+        if (at >= 0) siblings.splice(at, 1);
       }
     }
     for (let i = 1; i < path.length; i++) {
-      index.par.set(path[i], path[i - 1]);
-      index.treeType.set(path[i], revT(old[i - 1]));
-      const k = index.kids.get(path[i - 1]) || index.kids.set(path[i - 1], []).get(path[i - 1]);
-      k.unshift(path[i]);
+      index.parentOf.set(path[i], path[i - 1]);
+      index.placementOf.set(path[i], reversedPlacement(oldPlacements[i - 1]));
+      listIn(index.childrenOf, path[i - 1]).unshift(path[i]);
     }
-    index.par.set(X, Y);
-    index.treeType.set(X, e.type === 'legal' || e.type === 'descendant' ? (X === e.b ? e.type : 'reverse') : e.type);
-    index.treeEdge.add(e.id);
-    (index.kids.get(Y) || index.kids.set(Y, []).get(Y)).push(X);
-    szMemo.clear();
+    index.parentOf.set(person, newParent);
+    const directed = edge.type === EDGE_TYPE.LEGAL || edge.type === EDGE_TYPE.DESCENDANT;
+    index.placementOf.set(person, directed ? (person === edge.b ? edge.type : TREE_PLACEMENT.REVERSE) : edge.type);
+    index.treeEdgeIds.add(edge.id);
+    listIn(index.childrenOf, newParent).push(person);
+    sizeCache.clear();
   };
   const joiners = state.edges.filter(
-    e => valid(e) && (e.type === 'spouse' || e.type === 'link' || e.type === 'legal' || e.type === 'descendant')
+    edge =>
+      isUsableEdge(edge) &&
+      (isSideLink(edge.type) || edge.type === EDGE_TYPE.LEGAL || edge.type === EDGE_TYPE.DESCENDANT)
   );
-  for (let pass = 0; pass < 2; pass++) {
-    for (let guard = 0; guard < 60; guard++) {
-      szMemo.clear();
-      const rs = state.nodes.filter(n => !index.par.has(n.id));
-      if (rs.length < 2) break;
-      const main = rs.reduce((a, b) => (sz(b.id) > sz(a.id) ? b : a)).id;
-      let did = false;
-      for (const e of joiners) {
-        const ra = rootOf(e.a),
-          rb = rootOf(e.b);
-        if (ra === rb) continue;
-        if (ra === main) {
-          reroot(e, e.b, e.a);
-          did = true;
-          break;
-        }
-        if (rb === main) {
-          reroot(e, e.a, e.b);
-          did = true;
-          break;
-        }
-        if (pass === 1) {
-          if (sz(ra) >= sz(rb)) reroot(e, e.b, e.a);
-          else reroot(e, e.a, e.b);
-          did = true;
-          break;
-        }
+  for (let round = 0; round < JOIN_ROUNDS; round++) {
+    const joinSmallerTrees = round === JOIN_ROUNDS - 1;
+    for (let joins = 0; joins < MAX_JOINS_PER_ROUND; joins++) {
+      sizeCache.clear();
+      const roots = state.nodes.filter(n => !index.parentOf.has(n.id));
+      if (roots.length < 2) break;
+      const mainRoot = roots.reduce((a, b) => (subtreeSize(b.id) > subtreeSize(a.id) ? b : a)).id;
+      let joined = false;
+      for (const edge of joiners) {
+        const rootA = rootOf(edge.a),
+          rootB = rootOf(edge.b);
+        if (rootA === rootB) continue;
+        if (rootA === mainRoot) reroot(edge, edge.b, edge.a);
+        else if (rootB === mainRoot) reroot(edge, edge.a, edge.b);
+        else if (joinSmallerTrees) {
+          if (subtreeSize(rootA) >= subtreeSize(rootB)) reroot(edge, edge.b, edge.a);
+          else reroot(edge, edge.a, edge.b);
+        } else continue;
+        joined = true;
+        break;
       }
-      if (!did) break;
+      if (!joined) break;
     }
   }
-  computeGroups(valid);
-  /* Date check: a child dated before a parent. */
-  index.issues = [];
-  index.issuesOf = new Map();
-  index.issueEdges = new Set();
-  index.issueNodes = new Set();
-  const note = (id, m) => (index.issuesOf.get(id) || index.issuesOf.set(id, []).get(id)).push(m);
-  state.edges.forEach(e => {
-    if (!valid(e) || (e.type !== 'child' && e.type !== 'legal' && e.type !== 'descendant')) return;
-    const P = index.nodes.get(e.a),
-      C = index.nodes.get(e.b);
-    if (P.s == null || C.s == null || C.s >= P.s) return;
-    index.issues.push({ edge: e.id, parent: P.id, child: C.id });
-    index.issueEdges.add(e.id);
-    index.issueNodes.add(C.id);
-    note(
-      C.id,
-      'Dated ' + formatDecimalYear(C.s) + ', before their parent ' + P.name + ' (' + formatDecimalYear(P.s) + ').'
-    );
-    note(
-      P.id,
-      'Their child ' +
-        C.name +
-        ' is dated ' +
-        formatDecimalYear(C.s) +
-        ', before them (' +
-        formatDecimalYear(P.s) +
-        ').'
-    );
-  });
 }
-/* A group is its starting people plus everyone descended from them by blood (parent, descendant or legal-child lines).
-   Spouses do not join. People added by hand join too, and a group inside another adds its members to the outer one. */
-function computeGroups(valid) {
-  index.fam = new Map();
-  index.famOf = new Map();
-  index.famAll = new Map();
-  index.famParent = new Map();
-  index.famDepth = new Map();
-  index.cens = [];
-  index.famById = new Map();
-  const fs = state.families;
-  fs.forEach(f => index.famById.set(f.id, f));
-  const adj = new Map();
-  state.edges.forEach(e => {
-    if (valid(e) && (e.type === 'child' || e.type === 'descendant' || e.type === 'legal'))
-      (adj.get(e.a) || adj.set(e.a, []).get(e.a)).push(e.b);
+
+/** A group is its starting people plus everyone descended from them (parent, descendant or legal-child lines).
+    Spouses do not join. People added by hand join too, and a group inside another adds its members to the outer one. */
+function computeGroups() {
+  index.groupMembers = new Map();
+  index.mainGroupOf = new Map();
+  index.groupsOf = new Map();
+  index.groupParentOf = new Map();
+  index.groupDepthOf = new Map();
+  index.censusLinks = [];
+  index.groupsById = new Map();
+  const groups = state.families;
+  groups.forEach(group => index.groupsById.set(group.id, group));
+  const descendantsOf = new Map();
+  state.edges.forEach(edge => {
+    if (isUsableEdge(edge) && isDescentLink(edge.type)) listIn(descendantsOf, edge.a).push(edge.b);
   });
-  fs.forEach(f => {
-    const ex = new Set(f.excl);
-    const mem = new Set();
-    const st = f.origins.filter(o => index.nodes.has(o) && !ex.has(o)).concat(f.manual.filter(o => index.nodes.has(o)));
-    while (st.length) {
-      const x = st.pop();
-      if (mem.has(x)) continue;
-      mem.add(x);
-      (adj.get(x) || []).forEach(c => {
-        if (!ex.has(c) && !mem.has(c)) st.push(c);
+  groups.forEach(group => {
+    const excluded = new Set(group.excl);
+    const members = new Set();
+    const toVisit = group.origins
+      .filter(id => index.nodes.has(id) && !excluded.has(id))
+      .concat(group.manual.filter(id => index.nodes.has(id)));
+    while (toVisit.length) {
+      const id = toVisit.pop();
+      if (members.has(id)) continue;
+      members.add(id);
+      (descendantsOf.get(id) || []).forEach(child => {
+        if (!excluded.has(child) && !members.has(child)) toVisit.push(child);
       });
     }
-    index.fam.set(f.id, mem);
+    index.groupMembers.set(group.id, members);
   });
-  /* People added by hand with no connections hang beside their group's first starting person, at their estimated generation. */
-  fs.forEach(f => {
-    const anchor = f.origins.find(o => index.nodes.has(o));
-    if (!anchor) return;
-    f.manual.forEach(x => {
-      if (
-        x === anchor ||
-        !index.nodes.has(x) ||
-        index.par.has(x) ||
-        (index.inc.get(x) || []).length ||
-        (index.kids.get(x) || []).length
-      )
-        return;
-      index.par.set(x, anchor);
-      index.treeType.set(x, 'census');
-      (index.kids.get(anchor) || index.kids.set(anchor, []).get(anchor)).push(x);
-      index.cens.push([anchor, x]);
+  placeCensusMembers(groups);
+  nestGroups(groups);
+  groups.forEach(group => {
+    const members = index.groupMembers.get(group.id);
+    group.excl.forEach(id => {
+      if (!group.manual.includes(id)) members.delete(id);
     });
   });
-  /* Which group sits inside which: chosen by hand, or else the smallest bigger group that contains all its starting people. */
-  fs.forEach(f => {
-    let pr = null;
-    if (f.parent === '') pr = null;
-    else if (f.parent && f.parent !== f.id && index.famById.has(f.parent)) pr = f.parent;
+  groups.forEach(group => index.groupMembers.get(group.id).forEach(id => listIn(index.groupsOf, id).push(group.id)));
+  index.groupsOf.forEach((groupIds, person) => {
+    groupIds.sort(
+      (a, b) =>
+        index.groupDepthOf.get(b) - index.groupDepthOf.get(a) ||
+        index.groupMembers.get(a).size - index.groupMembers.get(b).size
+    );
+    index.mainGroupOf.set(person, groupIds[0]);
+  });
+}
+
+/** People added by hand with no connections hang beside their group's first starting person, at their estimated
+    generation. */
+function placeCensusMembers(groups) {
+  groups.forEach(group => {
+    const anchor = group.origins.find(id => index.nodes.has(id));
+    if (!anchor) return;
+    group.manual.forEach(id => {
+      const connected = (index.edgesOf.get(id) || []).length || (index.childrenOf.get(id) || []).length;
+      if (id === anchor || !index.nodes.has(id) || index.parentOf.has(id) || connected) return;
+      index.parentOf.set(id, anchor);
+      index.placementOf.set(id, TREE_PLACEMENT.CENSUS);
+      listIn(index.childrenOf, anchor).push(id);
+      index.censusLinks.push([anchor, id]);
+    });
+  });
+}
+
+/** Which group sits inside which: chosen by hand, or else the smallest bigger group that contains all its starting
+    people. Inner groups then add their members to the groups around them. */
+function nestGroups(groups) {
+  groups.forEach(group => {
+    let parent = null;
+    if (group.parent === '') parent = null;
+    else if (group.parent && group.parent !== group.id && index.groupsById.has(group.parent)) parent = group.parent;
     else {
-      const mine = f.origins.filter(o => index.nodes.has(o));
-      if (mine.length) {
-        let bs = 1e9;
-        const fm = index.fam.get(f.id);
-        fs.forEach(g => {
-          if (g === f) return;
-          const gm = index.fam.get(g.id);
-          if (gm.size > fm.size && gm.size < bs && mine.every(o => gm.has(o))) {
-            pr = g.id;
-            bs = gm.size;
+      const origins = group.origins.filter(id => index.nodes.has(id));
+      if (origins.length) {
+        let bestSize = Infinity;
+        const ownSize = index.groupMembers.get(group.id).size;
+        groups.forEach(other => {
+          if (other === group) return;
+          const members = index.groupMembers.get(other.id);
+          if (members.size > ownSize && members.size < bestSize && origins.every(id => members.has(id))) {
+            parent = other.id;
+            bestSize = members.size;
           }
         });
       }
     }
-    index.famParent.set(f.id, pr);
+    index.groupParentOf.set(group.id, parent);
   });
-  fs.forEach(f => {
-    const seen = new Set([f.id]);
-    let x = index.famParent.get(f.id);
+  /* A loop of groups inside each other is broken where it is found. */
+  groups.forEach(group => {
+    const seen = new Set([group.id]);
+    let x = index.groupParentOf.get(group.id);
     while (x) {
       if (seen.has(x)) {
-        index.famParent.set(f.id, null);
+        index.groupParentOf.set(group.id, null);
         break;
       }
       seen.add(x);
-      x = index.famParent.get(x);
+      x = index.groupParentOf.get(x);
     }
   });
-  fs.forEach(f => {
-    let d = 1,
-      x = index.famParent.get(f.id);
-    while (x && d < 30) {
-      d++;
-      x = index.famParent.get(x);
+  groups.forEach(group => {
+    let depth = 1,
+      x = index.groupParentOf.get(group.id);
+    while (x && depth < MAX_GROUP_NESTING) {
+      depth++;
+      x = index.groupParentOf.get(x);
     }
-    index.famDepth.set(f.id, d);
+    index.groupDepthOf.set(group.id, depth);
   });
-  fs.slice()
-    .sort((a, b) => index.famDepth.get(b.id) - index.famDepth.get(a.id))
-    .forEach(f => {
-      const pr = index.famParent.get(f.id);
-      if (pr) {
-        const pm = index.fam.get(pr);
-        index.fam.get(f.id).forEach(x => pm.add(x));
-      }
+  groups
+    .slice()
+    .sort((a, b) => index.groupDepthOf.get(b.id) - index.groupDepthOf.get(a.id))
+    .forEach(group => {
+      const parent = index.groupParentOf.get(group.id);
+      if (!parent) return;
+      const outer = index.groupMembers.get(parent);
+      index.groupMembers.get(group.id).forEach(id => outer.add(id));
     });
-  fs.forEach(f => {
-    const ex = new Set(f.excl);
-    const m = index.fam.get(f.id);
-    ex.forEach(x => {
-      if (!f.manual.includes(x)) m.delete(x);
-    });
-  });
-  fs.forEach(f =>
-    index.fam.get(f.id).forEach(x => {
-      (index.famAll.get(x) || index.famAll.set(x, []).get(x)).push(f.id);
-    })
-  );
-  index.famAll.forEach((arr, x) => {
-    arr.sort((a, b) => index.famDepth.get(b) - index.famDepth.get(a) || index.fam.get(a).size - index.fam.get(b).size);
-    index.famOf.set(x, arr[0]);
+}
+
+/** Date check: a child dated before a parent. */
+function findDateIssues() {
+  index.dateIssues = [];
+  index.dateIssuesOf = new Map();
+  index.dateIssueEdges = new Set();
+  index.dateIssuePeople = new Set();
+  state.edges.forEach(edge => {
+    if (!isUsableEdge(edge) || !isDescentLink(edge.type)) return;
+    const parent = index.nodes.get(edge.a),
+      child = index.nodes.get(edge.b);
+    if (parent.s == null || child.s == null || child.s >= parent.s) return;
+    index.dateIssues.push({ edge: edge.id, parent: parent.id, child: child.id });
+    index.dateIssueEdges.add(edge.id);
+    index.dateIssuePeople.add(child.id);
+    const childDate = formatDecimalYear(child.s),
+      parentDate = formatDecimalYear(parent.s);
+    listIn(index.dateIssuesOf, child.id).push(
+      `Dated ${childDate}, before their parent ${parent.name} (${parentDate}).`
+    );
+    listIn(index.dateIssuesOf, parent.id).push(
+      `Their child ${child.name} is dated ${childDate}, before them (${parentDate}).`
+    );
   });
 }
-const rootPeople = () => state.nodes.filter(n => !index.par.has(n.id));
-const ancestors = id => {
+
+const rootPeople = () => state.nodes.filter(n => !index.parentOf.has(n.id));
+/** Tree parent, their tree parent, and so on up. */
+function ancestors(id) {
   const out = [];
-  let p = index.par.get(id),
-    g = 0;
-  while (p && g++ < 200) {
-    out.push(p);
-    p = index.par.get(p);
+  let x = index.parentOf.get(id),
+    steps = 0;
+  while (x && steps++ < MAX_TREE_DEPTH) {
+    out.push(x);
+    x = index.parentOf.get(x);
   }
   return out;
-};
+}
 const descendantCountCache = new Map();
+/** Everyone below a person in the drawn tree. Cached until descendantCountCache is cleared. */
 function descendantCount(id) {
   if (descendantCountCache.has(id)) return descendantCountCache.get(id);
-  let c = 0;
-  (index.kids.get(id) || []).forEach(k => {
-    c += 1 + descendantCount(k);
+  let count = 0;
+  (index.childrenOf.get(id) || []).forEach(child => {
+    count += 1 + descendantCount(child);
   });
-  descendantCountCache.set(id, c);
-  return c;
+  descendantCountCache.set(id, count);
+  return count;
 }
-/* Bar colour: the person's own colour, else their first circle, else their group (the most specific one), else automatic. */
-const itemColor = item => {
+
+/** Bar colour: the item's own colour, else its first circle, else its group (the most specific one), else automatic. */
+function itemColor(item) {
   if (item.color) return item.color;
-  const c = (item.circles || []).map(id => index.circles.get(id)).find(Boolean);
-  if (c && c.color) return c.color;
-  const fid = index.famOf && index.famOf.get(item.id),
-    f = fid && index.famById && index.famById.get(fid);
-  if (f && f.color) return f.color;
-  return item.id && item.id.indexOf('ev') === 0 ? 'var(--accent)' : 'var(--faint)';
+  const circle = (item.circles || []).map(id => index.circles.get(id)).find(Boolean);
+  if (circle && circle.color) return circle.color;
+  const groupId = index.mainGroupOf && index.mainGroupOf.get(item.id),
+    group = groupId && index.groupsById && index.groupsById.get(groupId);
+  if (group && group.color) return group.color;
+  return index.events.has(item.id) ? 'var(--accent)' : 'var(--faint)';
+}
+
+const PLACEMENT_WORDS = {
+  [TREE_PLACEMENT.SPOUSE]: 'spouse of ',
+  [TREE_PLACEMENT.LINK]: 'linked to ',
+  [TREE_PLACEMENT.DESCENDANT]: 'descendant of ',
+  [TREE_PLACEMENT.CENSUS]: 'listed with the group of ',
+  [TREE_PLACEMENT.REVERSE]: 'parent of ',
 };
-const placeInTreeText = person => {
-  const p = index.par.get(person.id);
-  if (!p) return 'top of a tree';
-  const ty = index.treeType.get(person.id);
-  return (
-    (ty === 'spouse'
-      ? 'spouse of '
-      : ty === 'link'
-        ? 'linked to '
-        : ty === 'descendant'
-          ? 'descendant of '
-          : ty === 'census'
-            ? 'listed with the group of '
-            : ty === 'reverse'
-              ? 'parent of '
-              : 'child of ') + index.nodes.get(p).name
-  );
-};
+/** "child of Seth", "spouse of Adam", "top of a tree". */
+function placeInTreeText(person) {
+  const parent = index.parentOf.get(person.id);
+  if (!parent) return 'top of a tree';
+  return (PLACEMENT_WORDS[index.placementOf.get(person.id)] || 'child of ') + index.nodes.get(parent).name;
+}
+
 const hasGenerationOverride = person => person && typeof person.gen === 'number' && isFinite(person.gen);
-const generationOf = (id, ignoreOwnOverride) => {
-  let n = 0,
+/** +1 for a person one generation below the one they hang under, -1 for a married-in person's parent, else 0. */
+const generationStep = placement => (isGenerationStep(placement) ? 1 : placement === TREE_PLACEMENT.REVERSE ? -1 : 0);
+
+function walkGeneration(id, ignoreOwnOverride) {
+  let generation = 0,
     x = id,
-    g = 0;
+    steps = 0;
   for (;;) {
-    const nd = index.nodes.get(x);
-    if (!(ignoreOwnOverride && x === id) && hasGenerationOverride(nd)) return nd.gen + n;
-    if (!index.par.has(x) || g++ > 500) return n;
-    const ty = index.treeType.get(x);
-    if (ty === 'child' || ty === 'legal' || ty === 'descendant' || ty === 'census') n++;
-    else if (ty === 'reverse') n--;
-    x = index.par.get(x);
+    const person = index.nodes.get(x);
+    if (!(ignoreOwnOverride && x === id) && hasGenerationOverride(person)) return person.gen + generation;
+    if (!index.parentOf.has(x) || steps++ > MAX_TREE_DEPTH) return generation;
+    generation += generationStep(index.placementOf.get(x));
+    x = index.parentOf.get(x);
   }
-};
+}
+/** A person's generation: counted down from the top of their tree, or from the nearest generation set by hand. */
+const generationOf = id => walkGeneration(id, false);
+/** The generation a person would have without their own hand-set value. */
+const inheritedGenerationOf = id => walkGeneration(id, true);

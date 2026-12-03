@@ -1,86 +1,101 @@
-/* ---------- Tree pointer handling ---------- */
-(function () {
+/* Mouse, touch, trackpad and pen on the tree: drag to pan, pinch or Ctrl-scroll to zoom, click to select or fold. */
+
+/** Wheel delta in pixels, whatever unit the device reports in. */
+function wheelDeltaPx(event, element) {
+  if (event.deltaMode === WHEEL_DELTA_MODE.LINE)
+    return { x: event.deltaX * WHEEL_LINE_PX, y: event.deltaY * WHEEL_LINE_PX };
+  if (event.deltaMode === WHEEL_DELTA_MODE.PAGE)
+    return { x: event.deltaX * element.clientWidth, y: event.deltaY * element.clientHeight };
+  return { x: event.deltaX, y: event.deltaY };
+}
+const wheelZoomFactor = deltaY =>
+  Math.exp(-clamp(deltaY, -WHEEL_MAX_ZOOM_DELTA, WHEEL_MAX_ZOOM_DELTA) * WHEEL_ZOOM_RATE);
+
+(function wireTreePointer() {
   const svg = $('#treeSvg');
-  const ptrs = new Map();
-  let st = null,
+  const pointers = new Map();
+  let press = null,
     pinch = null;
-  svg.addEventListener('pointerdown', e => {
-    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const pinchDistance = () => {
+    const [first, second] = Array.from(pointers.values());
+    return Math.hypot(first.x - second.x, first.y - second.y) || 1;
+  };
+  svg.addEventListener('pointerdown', event => {
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     try {
-      svg.setPointerCapture(e.pointerId);
-    } catch (_) {}
-    if (ptrs.size === 1) {
-      st = { x: e.clientX, y: e.clientY, tx: UI.tree.x, ty: UI.tree.y, moved: false, target: e.target };
-    } else if (ptrs.size === 2) {
-      const p = Array.from(ptrs.values());
-      pinch = { d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1 };
-      if (st) st.moved = true;
+      svg.setPointerCapture(event.pointerId);
+    } catch (e) {
+      /* capture is a nicety */
+    }
+    if (pointers.size === 1) {
+      press = {
+        x: event.clientX,
+        y: event.clientY,
+        startX: UI.tree.x,
+        startY: UI.tree.y,
+        moved: false,
+        target: event.target,
+      };
+    } else if (pointers.size === 2) {
+      pinch = { distance: pinchDistance() };
+      if (press) press.moved = true;
     }
   });
-  svg.addEventListener('pointermove', e => {
-    if (!ptrs.has(e.pointerId)) return;
-    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (ptrs.size === 2 && pinch) {
-      const p = Array.from(ptrs.values());
-      const d = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1;
-      const r = svg.getBoundingClientRect();
-      zoomTree(d / pinch.d, (p[0].x + p[1].x) / 2 - r.left, (p[0].y + p[1].y) / 2 - r.top);
-      pinch.d = d;
+  svg.addEventListener('pointermove', event => {
+    if (!pointers.has(event.pointerId)) return;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointers.size === 2 && pinch) {
+      const [first, second] = Array.from(pointers.values());
+      const distance = pinchDistance();
+      const rect = svg.getBoundingClientRect();
+      zoomTree(distance / pinch.distance, (first.x + second.x) / 2 - rect.left, (first.y + second.y) / 2 - rect.top);
+      pinch.distance = distance;
       return;
     }
-    if (!st) return;
-    const dx = e.clientX - st.x,
-      dy = e.clientY - st.y;
-    if (!st.moved && Math.abs(dx) + Math.abs(dy) > 5) {
-      st.moved = true;
+    if (!press) return;
+    const dx = event.clientX - press.x,
+      dy = event.clientY - press.y;
+    if (!press.moved && Math.abs(dx) + Math.abs(dy) > DRAG_THRESHOLD_PX) {
+      press.moved = true;
       svg.classList.add('drag');
     }
-    if (st.moved) {
-      UI.tree.x = st.tx + dx;
-      UI.tree.y = st.ty + dy;
+    if (press.moved) {
+      UI.tree.x = press.startX + dx;
+      UI.tree.y = press.startY + dy;
       applyTreeTransform();
     }
   });
-  const end = e => {
-    if (!ptrs.has(e.pointerId)) return;
-    ptrs.delete(e.pointerId);
+  const release = event => {
+    if (!pointers.has(event.pointerId)) return;
+    pointers.delete(event.pointerId);
     svg.classList.remove('drag');
-    if (ptrs.size < 2) pinch = null;
-    if (st && !st.moved && ptrs.size === 0) {
-      const tg = st.target && st.target.closest && st.target.closest('[data-tg]');
-      const nd = st.target && st.target.closest && st.target.closest('[data-id]');
-      if (tg) toggleNode(tg.dataset.tg);
-      else if (nd) selectItem('node', nd.dataset.id);
-      else if (UI.sel) {
-        selectItem(null, null);
-      }
+    if (pointers.size < 2) pinch = null;
+    if (press && !press.moved && pointers.size === 0) {
+      const target = press.target && press.target.closest ? press.target : null;
+      const toggle = target && target.closest('[data-tg]');
+      const node = target && target.closest('[data-id]');
+      if (toggle) toggleNode(toggle.dataset.tg);
+      else if (node) selectItem('node', node.dataset.id);
+      else if (UI.selectedId) selectItem(null, null);
     }
-    if (ptrs.size === 0) st = null;
+    if (pointers.size === 0) press = null;
   };
-  svg.addEventListener('pointerup', end);
-  svg.addEventListener('pointercancel', end);
-  /* Two-finger scroll or a mouse wheel pans. Pinch (or Ctrl and scroll) zooms. Deltas are capped so a fast flick can't fling the tree away. */
+  svg.addEventListener('pointerup', release);
+  svg.addEventListener('pointercancel', release);
+  /* Two-finger scroll or a mouse wheel pans. Pinch (or Ctrl and scroll) zooms. */
   svg.addEventListener(
     'wheel',
-    e => {
-      e.preventDefault();
-      let dx = e.deltaX,
-        dy = e.deltaY;
-      if (e.deltaMode === 1) {
-        dx *= 16;
-        dy *= 16;
-      } else if (e.deltaMode === 2) {
-        dx *= svg.clientWidth;
-        dy *= svg.clientHeight;
-      }
-      dx = clamp(dx, -120, 120);
-      dy = clamp(dy, -120, 120);
-      if (e.ctrlKey || e.metaKey) {
-        const r = svg.getBoundingClientRect();
-        zoomTree(Math.exp(-clamp(dy, -40, 40) * 0.012), e.clientX - r.left, e.clientY - r.top);
+    event => {
+      event.preventDefault();
+      const delta = wheelDeltaPx(event, svg);
+      let dx = clamp(delta.x, -WHEEL_MAX_PAN_PX, WHEEL_MAX_PAN_PX),
+        dy = clamp(delta.y, -WHEEL_MAX_PAN_PX, WHEEL_MAX_PAN_PX);
+      if (event.ctrlKey || event.metaKey) {
+        const rect = svg.getBoundingClientRect();
+        zoomTree(wheelZoomFactor(dy), event.clientX - rect.left, event.clientY - rect.top);
         return;
       }
-      if (e.shiftKey && !dx) {
+      if (event.shiftKey && !dx) {
         dx = dy;
         dy = 0;
       }
@@ -91,71 +106,23 @@
     { passive: false }
   );
   /* Safari (Mac and iPad trackpads) reports pinch as gesture events. */
-  let gk = 1;
-  svg.addEventListener('gesturestart', e => {
-    e.preventDefault();
-    gk = 1;
+  let gestureScale = 1;
+  svg.addEventListener('gesturestart', event => {
+    event.preventDefault();
+    gestureScale = 1;
   });
-  svg.addEventListener('gesturechange', e => {
-    e.preventDefault();
-    const r = svg.getBoundingClientRect();
-    const f = e.scale / gk;
-    gk = e.scale;
-    if (isFinite(f) && f > 0) zoomTree(f, e.clientX - r.left, e.clientY - r.top);
+  svg.addEventListener('gesturechange', event => {
+    event.preventDefault();
+    const rect = svg.getBoundingClientRect();
+    const factor = event.scale / gestureScale;
+    gestureScale = event.scale;
+    if (isFinite(factor) && factor > 0) zoomTree(factor, event.clientX - rect.left, event.clientY - rect.top);
   });
-  svg.addEventListener('gestureend', e => {
-    e.preventDefault();
+  svg.addEventListener('gestureend', event => {
+    event.preventDefault();
   });
-  svg.addEventListener('dblclick', e => {
-    const nd = e.target.closest && e.target.closest('[data-id]');
-    if (nd) toggleNode(nd.dataset.id);
+  svg.addEventListener('dblclick', event => {
+    const node = event.target.closest && event.target.closest('[data-id]');
+    if (node) toggleNode(node.dataset.id);
   });
 })();
-function toggleNode(id) {
-  if (!(index.kids.get(id) || []).length) return;
-  /* The +N beside a folded group opens that group: its fold turns off and the branch expands. */
-  const fid = foldedGroupOf.get(id);
-  if (fid && !focusedGroupKeep) {
-    unfoldGroup(fid);
-    collapsedIds.delete(id);
-    UI.lastFam = fid;
-    drawTree();
-    renderRail();
-    centerTreeOn(id, 0.8);
-    save();
-    return;
-  }
-  if (collapsedIds.has(id)) collapsedIds.delete(id);
-  else collapsedIds.add(id);
-  drawTree();
-  save();
-}
-function isGroupFolded(groupId) {
-  return state.famCollapsed.includes(groupId) || (UI.famLevel && index.famDepth.get(groupId) === UI.famLevel);
-}
-function unfoldGroup(groupId) {
-  if (UI.famLevel && index.famDepth.get(groupId) === UI.famLevel) {
-    state.families.forEach(f => {
-      if (f.id !== groupId && index.famDepth.get(f.id) === UI.famLevel && !state.famCollapsed.includes(f.id))
-        state.famCollapsed.push(f.id);
-    });
-    UI.famLevel = 0;
-  }
-  state.famCollapsed = state.famCollapsed.filter(x => x !== groupId);
-}
-/* Make a person visible in the tree: open the branches above them, unfold any group folded around them, and leave show-only if it hides them. */
-function revealNode(id) {
-  ancestors(id).forEach(a => collapsedIds.delete(a));
-  let ch = false;
-  (index.famAll.get(id) || []).forEach(fid => {
-    if (isGroupFolded(fid)) {
-      unfoldGroup(fid);
-      ch = true;
-    }
-  });
-  if (UI.famFocus && !(index.fam.get(UI.famFocus) || new Set()).has(id)) {
-    UI.famFocus = null;
-    ch = true;
-  }
-  return ch;
-}

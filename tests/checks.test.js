@@ -1,7 +1,7 @@
 /* Date checks and lineage order. */
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { start, open, load, node, blankData } = require('./helpers');
+const { start, open, load, node, blankData, settle } = require('./helpers');
 
 let env;
 before(async () => {
@@ -29,7 +29,7 @@ const family = () =>
 test('a child dated before their parent is flagged, and the flag clears when the date is fixed', async () => {
   const p = await open(env);
   await load(p, family());
-  await p.waitForTimeout(200);
+  await settle(p);
   const text = () => p.evaluate(() => document.querySelector('#secChecks').innerText);
   assert.match(await text(), /Early Child/, 'the early child is listed');
   assert.doesNotMatch(await text(), /Fine Child/, 'a correct pair is not listed');
@@ -37,7 +37,7 @@ test('a child dated before their parent is flagged, and the flag clears when the
     window.__gtm.S().nodes.find(n => n.id === 'k1').s = 1810;
     window.__gtm.load(JSON.parse(JSON.stringify(window.__gtm.S())));
   });
-  await p.waitForTimeout(200);
+  await settle(p);
   assert.doesNotMatch(await text(), /Early Child/, 'the flag clears');
   assert.deepEqual(p.errs, []);
 });
@@ -46,13 +46,13 @@ test('lineage order puts each parent above their children, and children under th
   const p = await open(env);
   await load(p, family());
   await p.click('#tabTl');
-  await p.waitForTimeout(200);
+  await settle(p);
   await p.evaluate(() => {
     const s = document.querySelector('#grp');
     s.value = 'lineage';
     s.dispatchEvent(new Event('change'));
   });
-  await p.waitForTimeout(250);
+  await settle(p);
   const y = await p.evaluate(() => {
     const o = {};
     document.querySelectorAll('#gchart .it').forEach(g => {

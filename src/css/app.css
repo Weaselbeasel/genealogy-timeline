@@ -26,34 +26,18 @@
   --font-display: 'Instrument Serif', Georgia, 'Times New Roman', serif;
   --font-body: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* Stacking order, lowest first. */
+  --z-banner: 5;
+  --z-scrim: 35;
+  --z-drawer: 40;
+  --z-tooltip: 60;
+  --z-dialog: 70;
+  --z-toast: 90;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
-    --bg: #0a1014;
-    --panel: #121a20;
-    --panel2: #18232a;
-    --ink: #e4ebef;
-    --muted: #93a4af;
-    --faint: #6a7c86;
-    --line: #25323a;
-    --grid: #1a252c;
-    --accent: #4cc2cf;
-    --accent-ink: #06191c;
-    --accent-soft: #12353b;
-    --node: #17222a;
-    --node-line: #3b4c56;
-    --edge: #4c606b;
-    --bar-edge: rgba(255, 255, 255, 0.32);
-    --blood: #5bb4f4;
-    --legal: #55c26b;
-    --spouse: #e07aa6;
-    --link: #8596a2;
-    --warn: #e0a252;
-    --lift: 24%;
-    --lift-inv: 76%;
-    color-scheme: dark;
-  }
-}
+/* Breakpoints (media queries cannot use variables): 1180px, below which the side panels slide over the canvas (keep
+   NARROW_LAYOUT_QUERY in src/js/constants.js the same), and 760px for phones. */
+/* The dark theme, written once. tools/build.py also applies it, inside @media (prefers-color-scheme: dark), to
+   pages that have not chosen a theme, so it follows the device unless data-theme says otherwise. */
 :root[data-theme='dark'] {
   --bg: #0a1014;
   --panel: #121a20;
@@ -756,7 +740,7 @@ input[type='color'] {
   left: 50%;
   top: 40px;
   transform: translateX(-50%);
-  z-index: 5;
+  z-index: var(--z-banner);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -910,7 +894,7 @@ body.on-tl #famLvl {
 }
 #toast {
   position: fixed;
-  z-index: 90;
+  z-index: var(--z-toast);
   left: 50%;
   bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
@@ -1240,7 +1224,7 @@ body.on-tl #famLvl {
 
 #tip {
   position: fixed;
-  z-index: 60;
+  z-index: var(--z-tooltip);
   pointer-events: none;
   background: var(--ink);
   color: var(--bg);
@@ -1260,7 +1244,7 @@ body.on-tl #famLvl {
 #famDlg {
   position: fixed;
   inset: 0;
-  z-index: 70;
+  z-index: var(--z-dialog);
   background: rgba(5, 10, 14, 0.5);
   display: flex;
   align-items: center;
@@ -1350,7 +1334,7 @@ body.on-tl #famLvl {
   left: 50%;
   top: 10px;
   transform: translateX(-50%);
-  z-index: 5;
+  z-index: var(--z-banner);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1377,7 +1361,7 @@ body.on-tl #famLvl {
   }
   #insp {
     position: fixed;
-    z-index: 40;
+    z-index: var(--z-drawer);
     top: 0;
     bottom: 0;
     right: 0;
@@ -1403,7 +1387,7 @@ body.on-tl #famLvl {
     display: block;
     position: fixed;
     inset: 0;
-    z-index: 35;
+    z-index: var(--z-scrim);
     background: rgba(5, 10, 14, 0.45);
   }
 }
@@ -1413,7 +1397,7 @@ body.on-tl #famLvl {
   }
   #rail {
     position: fixed;
-    z-index: 40;
+    z-index: var(--z-drawer);
     top: 0;
     bottom: 0;
     left: 0;
@@ -1449,4 +1433,102 @@ body.on-tl #famLvl {
   #rail {
     transition: none !important;
   }
+}
+
+/* ---------- Helpers for markup built in the script ---------- */
+/* Small layout helpers. They stand in for inline styles, so like inline styles they override the component rules. */
+.u-grow {
+  flex: 1 !important;
+}
+.u-shrink-ok {
+  min-width: 0 !important;
+}
+.u-center {
+  align-items: center !important;
+}
+.u-flush {
+  margin: 0 !important;
+}
+.u-push-right {
+  margin-left: auto !important;
+}
+.u-full-height {
+  max-height: none !important;
+}
+.u-full-row {
+  flex: 1 1 100% !important;
+}
+.u-wrap {
+  flex-wrap: wrap !important;
+}
+.u-wrap-text {
+  white-space: normal !important;
+}
+.u-faint {
+  color: var(--faint) !important;
+}
+.u-inherit-color {
+  color: inherit !important;
+}
+/* Toolbar menus with their label beside them. */
+.sel-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+/* The buttons under "Start your tree". */
+.empty-actions {
+  justify-content: center;
+  margin-top: 12px;
+}
+/* "Nothing selected" in the details panel. */
+.i-title-static {
+  font-size: 24px;
+  padding: 0;
+}
+/* The Focus button under a person's name. */
+.i-actions {
+  padding: 0 14px 10px;
+}
+#insp .lane-input {
+  flex: 1;
+  min-width: 110px;
+}
+#insp .gen-input {
+  width: 84px;
+}
+/* The count beside the Date checks heading, and beside each named line. */
+.h-count {
+  font: 11px var(--font-mono);
+  color: var(--faint);
+}
+.line-count {
+  font-size: 11px;
+  color: var(--faint);
+}
+/* A date check: the child's name over the parent it clashes with. */
+.row-btn.check-row {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  height: auto;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.check-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: normal;
+}
+/* "3 of 12 groups" under the groups search box. */
+.count-note {
+  margin: -2px 0 0;
+}
+/* The Tint checkbox beside the group level menu. */
+.inline-check {
+  margin: 0;
+  display: flex;
+  gap: 4px;
+  align-items: center;
 }

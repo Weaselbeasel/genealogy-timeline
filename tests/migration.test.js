@@ -111,7 +111,7 @@ test('a v1 file gets its known fixes (Adah and Elon, Esau as spouse)', async () 
   delete d.v;
   await load(p, d);
   const S = await model(p);
-  assert.equal(S.v, 2);
+  assert.equal(S.v, 3, 'brought up to the current file format');
   assert.deepEqual(
     S.edges.find(e => e.id === 'x') && [S.edges.find(e => e.id === 'x').a, S.edges.find(e => e.id === 'x').b],
     ['el', 'ad']

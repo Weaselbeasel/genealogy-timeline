@@ -1,212 +1,94 @@
-/* ---------- State ---------- */
-function migrate(d) {
-  if ((d.v || 1) < 2) {
-    const ad = d.nodes.find(x => x.name === 'Adah (Basemath)'),
-      es = d.nodes.find(x => x.name === 'Esau (Edom)');
-    if (ad) {
-      d.edges.forEach(e => {
-        const t = d.nodes.find(x => x.id === e.b);
-        if (e.a === ad.id && e.type === 'child' && t && t.name === 'Elon') {
-          e.a = t.id;
-          e.b = ad.id;
-        } else if (es && e.a === es.id && e.b === ad.id && e.type === 'child') e.type = 'spouse';
-      });
-    }
-    d.v = 2;
-  }
-  return d;
-}
-const GROUP_PALETTE = ['#c0507f', '#2f8fd8', '#2f9e44', '#d08a1e', '#7b5fc4', '#1f9d99', '#c4533a', '#6b8e23'];
-const groupColor = i => GROUP_PALETTE[i % GROUP_PALETTE.length];
-function migrateFamilyNodes(data) {
-  /* Older versions had "family" and "group" nodes. Both are now one thing, a group label: an old family node's children become the group's
-     starting people. A group node stays in the tree untouched and gets a group of the same name that starts from it. */
-  const old = data.nodes.filter(n => n.kind === 'family' || n.kind === 'group');
-  if (!old.length) return;
-  const CH = ['child', 'legal', 'descendant'],
-    gone = new Set(),
-    kidsOf = {},
-    parsOf = {};
-  old.forEach(F => {
-    kidsOf[F.id] = data.edges.filter(e => e.a === F.id && CH.indexOf(e.type) >= 0).map(e => e.b);
-    parsOf[F.id] = data.edges.filter(e => e.b === F.id && e.type === 'child').map(e => e.a);
-  });
-  old.forEach(F => {
-    if (F.kind === 'group') {
-      /* a group node stays in the tree as it was, and a group of the same name starts from it */
-      data.families.push({
-        id: uid('f'),
-        name: F.name || 'Group',
-        color: /^#[0-9a-f]{6}$/i.test(F.color) ? F.color : groupColor(data.families.length),
-        origins: [F.id],
-        manual: [],
-        excl: [],
-        notes: F.notes || '',
-      });
-      return;
-    }
-    data.families.push({
-      id: uid('f'),
-      name: F.name || 'Group',
-      color: /^#[0-9a-f]{6}$/i.test(F.color) ? F.color : groupColor(data.families.length),
-      origins: kidsOf[F.id].slice(),
-      manual: [],
-      excl: [],
-      notes: F.notes || '',
-    });
-    gone.add(F.id);
-  });
-  /* A label can start from a person who was itself a label: point it at that label's own starting people instead. */
-  const flat = (k, seen) =>
-    gone.has(k)
-      ? seen.has(k)
-        ? []
-        : (seen.add(k),
-          [].concat.apply(
-            [],
-            (kidsOf[k] || []).map(x => flat(x, seen))
-          ))
-      : [k];
-  data.families.forEach(f => {
-    const o = [];
-    f.origins.forEach(k =>
-      flat(k, new Set()).forEach(x => {
-        if (o.indexOf(x) < 0) o.push(x);
-      })
-    );
-    f.origins = o;
-  });
-  gone.forEach(id => {
-    (parsOf[id] || []).forEach(pp => {
-      if (gone.has(pp)) return;
-      (kidsOf[id] || []).forEach(k => {
-        if (!gone.has(k) && !data.edges.some(e => e.a === pp && e.b === k && e.type === 'child'))
-          data.edges.push({ id: uid('e'), a: pp, b: k, type: 'child' });
-      });
-    });
-  });
-  data.edges = data.edges.filter(e => !gone.has(e.a) && !gone.has(e.b));
-  data.nodes = data.nodes.filter(n => !gone.has(n.id));
-  data.collapsed = (data.collapsed || []).filter(x => !gone.has(x));
-  data.nodes.forEach(n => {
-    if (n.kind !== 'individual') n.kind = 'individual';
-  });
-}
-function normalize(data) {
-  migrate(data);
-  data.nodes = data.nodes || [];
-  data.edges = data.edges || [];
-  data.events = data.events || [];
-  data.tags = data.tags || [];
-  data.circles = data.circles || [];
-  data.lanes = data.lanes || [];
-  data.collapsed = data.collapsed || [];
-  data.families = Array.isArray(data.families) ? data.families : [];
-  data.famCollapsed = Array.isArray(data.famCollapsed) ? data.famCollapsed : [];
-  migrateFamilyNodes(data);
-  data.families.forEach(f => {
-    f.name = f.name || 'Family';
-    f.color = /^#[0-9a-f]{6}$/i.test(f.color) ? f.color : groupColor(0);
-    f.origins = f.origins || [];
-    f.manual = f.manual || [];
-    f.excl = f.excl || [];
-  });
-  data.lineStyles = data.lineStyles && typeof data.lineStyles === 'object' ? data.lineStyles : {};
-  data.lineTypes = Array.isArray(data.lineTypes) ? data.lineTypes : [];
-  /* Colours from a file are only accepted as #rrggbb, so a shared file cannot slip styling in through a colour field. */
-  data.circles.forEach((c, i) => {
-    if (!/^#[0-9a-f]{6}$/i.test(c.color)) c.color = groupColor(i);
-  });
-  /* Older files coloured some parent lines "legal" or "blood" through a fixed field. They become ordinary named lines the user can edit. */
-  {
-    const OLD = { legal: ['Legal line', '#2f9e44'], blood: ['Blood line', '#2f8fd8'] },
-      made = {};
-    data.edges.forEach(e => {
-      if (e.lineage) {
-        const k = e.lineage;
-        if (OLD[k]) {
-          if (!made[k]) {
-            const st = data.lineStyles[k] || {};
-            made[k] = {
-              id: uid('l'),
-              name: OLD[k][0],
-              color: /^#[0-9a-f]{6}$/i.test(st.color) ? st.color : OLD[k][1],
-              dash: st.dash || 'solid',
-              w: 2.4,
-            };
-            data.lineTypes.push(made[k]);
-          }
-          e.line = made[k].id;
-        }
-        delete e.lineage;
-      }
-    });
-    delete data.lineStyles.legal;
-    delete data.lineStyles.blood;
-  }
-  data.lineTypes = data.lineTypes
-    .filter(l => l && typeof l.id === 'string' && /^[\w-]+$/.test(l.id))
-    .map(l => ({
-      id: l.id,
-      name: l.name || 'Line',
-      color: /^#[0-9a-f]{6}$/i.test(l.color) ? l.color : '#5b8a9a',
-      dash: l.dash || 'solid',
-      w: +l.w || 2.4,
-    }));
-  data.edges.forEach(e => {
-    if (e.line && !data.lineTypes.some(l => l.id === e.line)) delete e.line;
-  });
-  const fix = o => {
-    o.tags = o.tags || [];
-    o.circles = o.circles || [];
-    o.notes = o.notes || '';
-    o.color = o.color || '';
-    o.lane = o.lane || '';
-    if (o.s === undefined) o.s = null;
-    if (o.e === undefined) o.e = null;
-    o.sEst = !!o.sEst;
-    o.eEst = !!o.eEst;
-  };
-  data.nodes.forEach(n => {
-    n.kind = n.kind || 'individual';
-    fix(n);
-  });
-  data.events.forEach(fix);
-  return data;
-}
-function load() {
+/* The working data, saving it in the browser, and the view settings. */
+
+/** What happened to the browser's saved copy when the app opened: 'none' (nothing saved), 'loaded', or 'unreadable'. */
+let startupLoad = 'none';
+/** True when saved data could not be read and there was no room to keep a copy of it. Saving then waits until the
+    user has downloaded that data from the Data dialog, so it is never overwritten unseen. */
+let saveBlocked = false;
+
+/** Reads the saved tree. If it is there but cannot be read, keeps a copy aside instead of letting the next save
+    overwrite it. */
+function loadSaved() {
+  let raw = null;
   try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) {
-      const d = JSON.parse(raw);
-      if (d && Array.isArray(d.nodes) && Array.isArray(d.edges)) return normalize(d);
+    raw = localStorage.getItem(STORAGE_KEYS.state);
+  } catch (e) {
+    return null; /* storage is switched off; nothing to lose */
+  }
+  if (!raw) return null;
+  try {
+    const data = JSON.parse(raw);
+    if (data && Array.isArray(data.nodes) && Array.isArray(data.edges)) {
+      const ready = normalize(data);
+      startupLoad = 'loaded';
+      return ready;
     }
-  } catch (e) {}
+  } catch (e) {
+    /* falls through to keeping a copy */
+  }
+  startupLoad = 'unreadable';
+  if (!keepUnreadableCopy(raw)) saveBlocked = true;
   return null;
 }
-let state = load() || normalize(clone(SEED));
+
+/** @returns {{t: number, data: string}[]} newest first */
+function readUnreadableCopies() {
+  try {
+    const list = JSON.parse(localStorage.getItem(STORAGE_KEYS.unreadable) || '[]');
+    return Array.isArray(list) ? list.filter(x => x && typeof x.data === 'string') : [];
+  } catch (e) {
+    return [];
+  }
+}
+function keepUnreadableCopy(raw) {
+  try {
+    const list = [{ t: Date.now(), data: raw }].concat(readUnreadableCopies()).slice(0, MAX_UNREADABLE_COPIES);
+    localStorage.setItem(STORAGE_KEYS.unreadable, JSON.stringify(list));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/** @type {SavedData} */
+// eslint-disable-next-line prefer-const -- replaced by loadData() in data.js
+let state = loadSaved() || normalize(clone(SEED));
+/** People whose branch is folded in the tree. Written back to state.collapsed on save. */
+// eslint-disable-next-line prefer-const -- replaced by actions and loadData()
 let collapsedIds = new Set(state.collapsed);
-let saveTimerId = null;
+
+const STATUS_TEXT = {
+  saved: 'Saved in this browser',
+  failed: 'Not saved. Download a backup from the Data button.',
+  blocked: 'Not saved: earlier saved data could not be read. Download it from the Data button first.',
+};
 function setStatus(text) {
   const el = $('#status');
   if (el) el.textContent = text;
 }
+
+let saveTimerId = null;
 let savePending = false;
 function saveNow() {
   clearTimeout(saveTimerId);
   savePending = false;
+  if (saveBlocked) {
+    setStatus(STATUS_TEXT.blocked);
+    return;
+  }
   try {
     state.collapsed = Array.from(collapsedIds);
-    localStorage.setItem(KEY, JSON.stringify(state));
-    setStatus('Saved in this browser');
+    localStorage.setItem(STORAGE_KEYS.state, JSON.stringify(state));
+    setStatus(STATUS_TEXT.saved);
   } catch (e) {
-    setStatus('Not saved. Download a backup from the Data button.');
+    setStatus(STATUS_TEXT.failed);
   }
 }
+/** Saves shortly after the last change, so a burst of edits is written once. */
 function save() {
   clearTimeout(saveTimerId);
   savePending = true;
-  saveTimerId = setTimeout(saveNow, 350);
+  saveTimerId = setTimeout(saveNow, SAVE_DEBOUNCE_MS);
 }
 /* Never lose the last edit: write straight away when the page is hidden, closed or switched away from. */
 window.addEventListener('pagehide', function () {
@@ -215,35 +97,109 @@ window.addEventListener('pagehide', function () {
 document.addEventListener('visibilitychange', function () {
   if (document.visibilityState === 'hidden' && savePending) saveNow();
 });
+
+/** The first window the timeline shows (years). */
+const TIMELINE_START_WINDOW = Object.freeze({ t0: -4090, t1: -1690 });
+/** Where the tree starts: pan offset in pixels and zoom. */
+const TREE_START_VIEW = Object.freeze({ x: 24, y: 0, k: 0.85 });
+
+/** View settings and what is selected. Nothing here is saved with the tree; four settings are saved as preferences. */
 const UI = {
-  along: [],
-  fdAlong: [],
-  fdText: '',
-  famTint: true,
-  tlFocus: null,
-  tlBnMin: false,
-  famQ: '',
-  tlFocusK: 'node',
-  tlLinks: false,
-  tlScroll: false,
-  tlMsg: '',
-  famLevel: 0,
-  famFocus: null,
-  fFam: null,
-  famEdit: null,
-  cols: 'gen',
-  dens: 'comfortable',
-  pack: true,
+  /* Selection */
+  /** @type {string|null} id of the selected person or event */
+  selectedId: null,
+  /** @type {'node'|'event'|null} */
+  selectedKind: null,
+  /** Which canvas is showing. @type {'tree'|'timeline'} */
   view: 'tree',
-  sel: null,
-  kind: null,
-  q: '',
-  fTag: null,
-  fCircle: null,
-  group: 'none',
-  showNodes: true,
+
+  /* Search and filters (left panel) */
+  search: '',
+  /** @type {string|null} */
+  tagFilter: null,
+  /** @type {string|null} */
+  circleFilter: null,
+  /** Group highlighted in the left panel. @type {string|null} */
+  highlightedGroupId: null,
+
+  /* Groups */
+  /** Group shown on its own ("show only"). @type {string|null} */
+  focusedGroupId: null,
+  /** Fold every group at this nesting level into one name; 0 for none. */
+  groupFoldLevel: 0,
+  /** Tint people in the tree with their group's colour. */
+  tintGroups: true,
+  /** Text in the groups search box. */
+  groupSearch: '',
+  /** Group whose fold or show-only was changed last, to keep it on screen. @type {string|null} */
+  lastGroupId: null,
+  /** Group open in the group editor. @type {string|null} */
+  editingGroupId: null,
+  /** Names typed into the group editor's census box. */
+  groupDialogNames: '',
+  /** People chosen in the group editor as listed alongside the census names. @type {string[]} */
+  groupDialogContemporaries: [],
+  /** People chosen in the details panel to estimate the selected person's generation. @type {string[]} */
+  contemporaries: [],
+
+  /* Tree */
+  /** 'gen' lines each generation up in a column; 'depth' keeps each branch tight. Saved as a preference. */
+  columnMode: 'gen',
+  /** A key of DENSITIES. Saved as a preference. */
+  densityName: 'comfortable',
+  /** Slide branches together to share empty rows. Saved as a preference. */
+  pack: true,
+  /** Pan (x, y in pixels) and zoom (k). */
+  tree: { ...TREE_START_VIEW },
+
+  /* Timeline */
+  /** First and last year shown. */
+  tl: { ...TIMELINE_START_WINDOW },
+  /** @type {'none'|'lane'|'circle'|'group'|'lineage'} */
+  timelineGroupBy: 'none',
+  showPeople: true,
   showEvents: true,
-  gc: {},
-  tree: { x: 24, y: 0, k: 0.85 },
-  tl: { t0: -4090, t1: -1690 },
+  /** Timeline group headings folded shut, by key. @type {Object<string, boolean>} */
+  collapsedTimelineGroups: {},
+  /** Draw every connection, not just the selected person's. Saved as a preference. */
+  timelineAllConnections: false,
+  /** Person or event the timeline is centred on. @type {string|null} */
+  timelineFocusId: null,
+  /** @type {'node'|'event'} */
+  timelineFocusKind: 'node',
+  timelineBannerMinimised: false,
+  /** Scroll the focused row into view on the next draw. */
+  timelineScrollToFocus: false,
+  /** A short message shown in the timeline banner. */
+  timelineMessage: '',
+
+  /* Editing in the left panel */
+  /** @type {string|null} built-in line key or line id being edited */
+  editingLineId: null,
+  /** @type {string|null} */
+  editingCircleId: null,
+  /** Circle whose Delete button is waiting for its second click. @type {string|null} */
+  confirmDeleteCircleId: null,
 };
+
+/* The stored preference names are kept from earlier versions so existing preferences still load. */
+function loadPrefs() {
+  try {
+    const prefs = JSON.parse(localStorage.getItem(STORAGE_KEYS.prefs) || 'null');
+    if (!prefs) return;
+    if (prefs.cols === 'depth' || prefs.cols === 'gen') UI.columnMode = prefs.cols;
+    if (DENSITIES[prefs.dens]) UI.densityName = prefs.dens;
+    if (typeof prefs.pack === 'boolean') UI.pack = prefs.pack;
+    if (typeof prefs.tlLinks === 'boolean') UI.timelineAllConnections = prefs.tlLinks;
+  } catch (e) {
+    /* unreadable preferences: keep the defaults */
+  }
+}
+function savePrefs() {
+  try {
+    const prefs = { cols: UI.columnMode, dens: UI.densityName, pack: UI.pack, tlLinks: UI.timelineAllConnections };
+    localStorage.setItem(STORAGE_KEYS.prefs, JSON.stringify(prefs));
+  } catch (e) {
+    /* preferences are a convenience; nothing to do */
+  }
+}

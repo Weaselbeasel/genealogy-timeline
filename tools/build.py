@@ -32,8 +32,9 @@ def write(path, text):
 
 # Order matters: code that runs at start-up (boot.js last) needs everything before it.
 SCRIPT_FILES = [
-    'constants', 'core', 'dates', 'state', 'groups-dialog', 'index', 'filters', 'tree-layout', 'tree-pointer',
-    'timeline', 'selection', 'rail', 'inspector', 'editing', 'views', 'data', 'actions', 'boot',
+    'constants', 'core', 'dates', 'schema', 'state', 'index', 'filters', 'tree-layout', 'tree-draw', 'tree-pointer',
+    'timeline-layout', 'timeline-draw', 'selection', 'lines', 'rail', 'groups-dialog', 'inspector', 'editing', 'views',
+    'data', 'actions', 'events', 'boot',
 ]
 STYLE_MARKER = '/*APP_STYLES*/'
 SCRIPT_MARKER = '/*APP_SCRIPT*/'
@@ -98,12 +99,26 @@ def font_css():
     return ''.join(out)
 
 
+DARK_THEME = re.compile(r"^:root\[data-theme='dark'\] \{\n(.*?)\n\}\n", re.S | re.M)
+
+
+def with_device_dark_theme(css):
+    """The stylesheet writes the dark theme once, for data-theme="dark". The same values also apply when the device
+    prefers dark and the page has not chosen a theme, so that block is added here rather than kept twice by hand."""
+    match = DARK_THEME.search(css)
+    if not match:
+        sys.exit("src/css/app.css has lost its :root[data-theme='dark'] block.")
+    body = '\n'.join('  ' + line if line else line for line in match.group(1).split('\n'))
+    device = "@media (prefers-color-scheme: dark) {\n  :root:not([data-theme='light']) {\n%s\n  }\n}\n" % body
+    return css[:match.start()] + device + css[match.start():]
+
+
 def assembled_template():
     template = read(project_path('src', 'template.html'))
     for marker in (STYLE_MARKER, SCRIPT_MARKER):
         if marker not in template:
             sys.exit('src/template.html has lost its %s marker.' % marker)
-    styles = read(project_path('src', 'css', 'app.css')).rstrip('\n')
+    styles = with_device_dark_theme(read(project_path('src', 'css', 'app.css'))).rstrip('\n')
     template = template.replace(STYLE_MARKER, styles, 1)
     return template.replace(SCRIPT_MARKER, app_script().replace('</script', '<\\/script'), 1)
 

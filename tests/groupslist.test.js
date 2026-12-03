@@ -1,7 +1,7 @@
 /* The groups list in the left panel: alphabetical inside each level, at most half the screen tall with its own scroll, and searchable. */
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { start, open, fixture, load, node, blankData } = require('./helpers');
+const { start, open, fixture, load, node, blankData, settle } = require('./helpers');
 
 let env;
 before(async () => {
@@ -76,7 +76,7 @@ test('the groups section is at most half the screen tall, and only the list insi
   for (const h of [800, 500]) {
     const p = await open(env, { w: 1300, h });
     await load(p, many(80));
-    await p.waitForTimeout(250);
+    await settle(p);
     const m = await p.evaluate(() => {
       const s = document.querySelector('#secFams').getBoundingClientRect(),
         l = document.querySelector('#famList'),
@@ -119,7 +119,7 @@ test('a small list is not padded out to half the screen', async () => {
 test('scrolling the list keeps its place when you click a group, and the wheel moves on to the panel at the end', async () => {
   const p = await open(env, { w: 1300, h: 800 });
   await load(p, many(80));
-  await p.waitForTimeout(250);
+  await settle(p);
   await p.evaluate(() => {
     document.querySelector('#famList').scrollTop = 500;
   });
@@ -132,7 +132,7 @@ test('scrolling the list keeps its place when you click a group, and the wheel m
     return { x: b.x + 40, y: b.y + b.height / 2 };
   });
   await p.mouse.click(row.x, row.y);
-  await p.waitForTimeout(250); // a row that is already on screen, so nothing scrolls to reach it
+  await settle(p); // a row that is already on screen, so nothing scrolls to reach it
   assert.equal(
     await p.evaluate(() => document.querySelector('#famList').scrollTop),
     before,
@@ -155,9 +155,9 @@ test('scrolling the list keeps its place when you click a group, and the wheel m
   });
   await p.mouse.move(at.x, at.y);
   await p.mouse.wheel(0, 200);
-  await p.waitForTimeout(150);
+  await settle(p);
   await p.mouse.wheel(0, 200);
-  await p.waitForTimeout(300);
+  await settle(p);
   assert.ok(
     (await p.evaluate(() => document.querySelector('#rail .scroll').scrollTop)) > 0,
     'the panel scrolled once the list ran out'
@@ -197,8 +197,8 @@ test('search results can still be highlighted, and the search survives the panel
   await load(p, nested());
   await p.fill('#famQ', 'mid');
   await p.click('#famList [data-act=fam-hl]');
-  await p.waitForTimeout(250);
-  assert.equal(await p.evaluate(() => window.__gtm.UI.fFam), '4', 'highlighting works from a search result');
+  await settle(p);
+  assert.equal(await p.evaluate(() => window.__gtm.UI.highlightedGroupId), '4', 'highlighting works from a search result');
   assert.equal(
     await p.evaluate(() => document.querySelector('#famQ').value),
     'mid',
@@ -211,7 +211,7 @@ test('search results can still be highlighted, and the search survives the panel
 test('typing in the search box does not redraw or move the tree', async () => {
   const p = await open(env);
   await load(p, fixture('bible-current.json'));
-  await p.waitForTimeout(200);
+  await settle(p);
   await p.evaluate(() => {
     window.__mut = 0;
     new MutationObserver(m => {
@@ -237,7 +237,7 @@ test('folding a group into one name also tucks away the groups nested inside it,
     'set-up: nested groups are listed'
   );
   await p.click('#famList [data-act=fam-col][data-id="1"]');
-  await p.waitForTimeout(200); // fold Zed
+  await settle(p); // fold Zed
   const folded = await names(p);
   assert.ok(folded.includes('Zed'), 'the folded group itself stays');
   assert.ok(
@@ -255,7 +255,7 @@ test('folding a group into one name also tucks away the groups nested inside it,
     "groups that start from Zed's other child are tucked away too"
   );
   await p.click('#famList [data-act=fam-col][data-id="1"]');
-  await p.waitForTimeout(200); // unfold
+  await settle(p); // unfold
   const shown = await names(p);
   assert.ok(shown.includes('Beta') && shown.includes('aardvark'), 'unfolding shows them again');
   assert.equal(await p.evaluate(() => document.querySelectorAll('#famList .hid').length), 0, 'and the badge goes');
@@ -266,7 +266,7 @@ test('a search still finds a group that is tucked away inside a folded group', a
   const p = await open(env);
   await load(p, nested());
   await p.click('#famList [data-act=fam-col][data-id="1"]');
-  await p.waitForTimeout(200);
+  await settle(p);
   await p.fill('#famQ', 'aard');
   const hit = await names(p);
   assert.ok(hit.includes('aardvark'), 'the match is not hidden by the fold: ' + hit);
@@ -280,7 +280,7 @@ test('folding a middle group tucks only what is inside it', async () => {
   const p = await open(env);
   await load(p, nested());
   await p.click('#famList [data-act=fam-col][data-id="2"]');
-  await p.waitForTimeout(200); // fold Beta
+  await settle(p); // fold Beta
   const l = await names(p);
   assert.ok(
     l.includes('Zed') && l.includes('Beta') && !l.includes('aardvark'),

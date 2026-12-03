@@ -1,7 +1,7 @@
 /* The group editor and the group controls. A change in v21 silently killed the editor's listeners; these tests use the real buttons and fields. */
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { start, open, fixture, load, node, blankData } = require('./helpers');
+const { start, open, fixture, load, node, blankData, settle } = require('./helpers');
 
 let env;
 before(async () => {
@@ -36,7 +36,7 @@ const centreOff = (p, fid) =>
   p.evaluate(id => {
     const S = window.__gtm.S(),
       f = S.families.find(x => x.id === id),
-      o = window.__gtm.layout().pos.get(f.origins[0]),
+      o = window.__gtm.layout().boxes.get(f.origins[0]),
       t = window.__gtm.UI.tree;
     const r = document.querySelector('#treeSvg').getBoundingClientRect();
     return {
@@ -100,7 +100,7 @@ test('fold, unfold and show-only keep the group start in the middle of the scree
   const g = (await groups(p)).find(x => x.name === 'Descendants of Jacob');
   assert.ok(g);
   await p.evaluate(() => window.__gtm.act('expand-all', document.body, {})); // open every branch so the whole tree is laid out
-  const shown = () => p.evaluate(() => window.__gtm.layout().pos.size);
+  const shown = () => p.evaluate(() => window.__gtm.layout().boxes.size);
   const all = await shown();
   assert.ok(all > 400, 'the whole example is laid out, not just ' + all);
   const near = async what => {
@@ -109,20 +109,20 @@ test('fold, unfold and show-only keep the group start in the middle of the scree
   };
 
   await p.click('[data-act=fam-col][data-id="' + g.id + '"]');
-  await p.waitForTimeout(150);
+  await settle(p);
   assert.ok((await shown()) < all, 'folding hides people');
   await near('folded group');
   await p.click('[data-act=fam-col][data-id="' + g.id + '"]');
-  await p.waitForTimeout(150);
+  await settle(p);
   assert.equal(await shown(), all, 'unfolding brings them back');
   await near('unfolded group');
   await p.click('[data-act=fam-focus][data-id="' + g.id + '"]');
-  await p.waitForTimeout(150);
+  await settle(p);
   assert.ok((await shown()) < all, 'show-only hides everyone else');
   assert.equal(await p.evaluate(() => !document.querySelector('#famBanner').hidden), true, 'banner explains it');
   const inView = await p.evaluate(id => {
     const f = window.__gtm.S().families.find(x => x.id === id),
-      o = window.__gtm.layout().pos.get(f.origins[0]),
+      o = window.__gtm.layout().boxes.get(f.origins[0]),
       t = window.__gtm.UI.tree,
       r = document.querySelector('#treeSvg').getBoundingClientRect();
     const x = (o.x + o.w / 2) * t.k + t.x,
@@ -131,7 +131,7 @@ test('fold, unfold and show-only keep the group start in the middle of the scree
   }, g.id);
   assert.ok(inView, 'show-only fits the group on screen');
   await p.click('#famBanner [data-act=fam-focus]');
-  await p.waitForTimeout(150);
+  await settle(p);
   assert.equal(await shown(), all, 'show everyone restores the tree');
   await near('show everyone');
   assert.deepEqual(p.errs, []);
@@ -144,7 +144,7 @@ test('clicking the +N on a folded group opens it and keeps it in view', async ()
   await p.click('[data-act=fam-done]');
   const g = (await groups(p)).find(x => x.name === 'Descendants of Jacob');
   await p.click('[data-act=fam-col][data-id="' + g.id + '"]');
-  await p.waitForTimeout(150);
+  await settle(p);
   assert.equal(await p.evaluate(() => window.__gtm.S().famCollapsed.length), 1);
   const at = await p.evaluate(() => {
     const gEl = document.querySelector('.nd.fb');
@@ -152,7 +152,7 @@ test('clicking the +N on a folded group opens it and keeps it in view', async ()
     return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
   });
   await p.mouse.click(at.x, at.y);
-  await p.waitForTimeout(300);
+  await settle(p);
   assert.equal(await p.evaluate(() => window.__gtm.S().famCollapsed.length), 0, 'the fold toggle turns off');
   assert.equal(await p.evaluate(() => document.querySelectorAll('.nd.fb').length), 0, 'no folded bubble is left');
   const c = await centreOff(p, g.id);
@@ -167,20 +167,20 @@ test('selecting a person hidden inside a folded group opens the group and centre
   await p.click('[data-act=fam-done]');
   const g = (await groups(p)).find(x => x.name === 'Descendants of Jacob');
   await p.click('[data-act=fam-col][data-id="' + g.id + '"]');
-  await p.waitForTimeout(150);
+  await settle(p);
   const target = await p.evaluate(id => {
     const f = window.__gtm.S().families.find(x => x.id === id);
     return [...window.__gtm.fam(id)].find(n => n !== f.origins[0]);
   }, g.id);
   await p.evaluate(id => window.__gtm.select('node', id, true), target);
-  await p.waitForTimeout(300);
+  await settle(p);
   assert.equal(
-    await p.evaluate(id => !!window.__gtm.layout().pos.get(id), target),
+    await p.evaluate(id => !!window.__gtm.layout().boxes.get(id), target),
     true,
     'the person is on the tree again'
   );
   const c = await p.evaluate(id => {
-    const o = window.__gtm.layout().pos.get(id),
+    const o = window.__gtm.layout().boxes.get(id),
       t = window.__gtm.UI.tree,
       r = document.querySelector('#treeSvg').getBoundingClientRect();
     return {
@@ -207,13 +207,13 @@ test('clicking a group in the left panel brings its people on screen, and clicki
         L = a.layout(),
         r = document.querySelector('#treeSvg').getBoundingClientRect();
       const boxes = [...a.fam(id)]
-        .map(i => L.pos.get(i))
+        .map(i => L.boxes.get(i))
         .filter(Boolean)
         .map(o => ({
           x0: o.x * t.k + t.x,
           x1: (o.x + o.w) * t.k + t.x,
           y0: o.y * t.k + t.y,
-          y1: (o.y + L.h) * t.k + t.y,
+          y1: (o.y + L.nodeHeight) * t.k + t.y,
         }));
       return {
         k: +t.k.toFixed(3),
@@ -232,13 +232,13 @@ test('clicking a group in the left panel brings its people on screen, and clicki
   const lost = await where();
   assert.equal(lost.inside, false, 'set-up: the group starts off screen');
   await p.click('[data-act=fam-hl][data-id="' + g.id + '"]');
-  await p.waitForTimeout(150);
+  await settle(p);
   const fit = await where();
   assert.ok(fit.n > 100, 'the group has many people showing: ' + fit.n);
   assert.equal(fit.inside, true, 'everyone showing in the group is on screen');
   assert.ok(fit.k <= 1 && fit.k >= 0.06);
   await p.click('[data-act=fam-hl][data-id="' + g.id + '"]');
-  await p.waitForTimeout(150); // highlight off
+  await settle(p); // highlight off
   const off = await where();
   assert.deepEqual([off.k, off.t], [fit.k, fit.t], 'switching the highlight off does not move the view');
   assert.deepEqual(p.errs, []);
@@ -262,12 +262,12 @@ test('highlighting a group whose people were folded away opens them up and bring
     window.__gtm.toggleCOL('p');
     window.__gtm.drawTree();
   });
-  assert.equal(await p.evaluate(() => !!window.__gtm.layout().pos.get('c')), false, 'set-up: the child is folded away');
+  assert.equal(await p.evaluate(() => !!window.__gtm.layout().boxes.get('c')), false, 'set-up: the child is folded away');
   await p.click('[data-act=fam-hl][data-id="f1"]');
-  await p.waitForTimeout(200);
+  await settle(p);
   const r = await p.evaluate(() => {
     const a = window.__gtm,
-      o = a.layout().pos.get('c'),
+      o = a.layout().boxes.get('c'),
       t = a.UI.tree,
       v = document.querySelector('#treeSvg').getBoundingClientRect();
     return { shown: !!o, x: o && o.x * t.k + t.x, y: o && o.y * t.k + t.y, w: v.width, h: v.height };

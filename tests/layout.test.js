@@ -11,7 +11,7 @@ after(async () => {
   await env.close();
 });
 
-const OVERLAPS = `(()=>{const L=__gtm.layout(),v=L.vis,h=L.h;let n=0;for(let i=0;i<v.length;i++)for(let j=i+1;j<v.length;j++){const A=v[i],B=v[j];if(A.x<B.x+B.w&&B.x<A.x+A.w&&Math.abs(A.y-B.y)<h)n++;}return n;})()`;
+const OVERLAPS = `(()=>{const L=__gtm.layout(),v=L.visible,h=L.nodeHeight;let n=0;for(let i=0;i<v.length;i++)for(let j=i+1;j<v.length;j++){const A=v[i],B=v[j];if(A.x<B.x+B.w&&B.x<A.x+A.w&&Math.abs(A.y-B.y)<h)n++;}return n;})()`;
 
 test('the Bible example never overlaps, in all 12 spacing, column and pack modes', async () => {
   const p = await open(env);
@@ -123,9 +123,9 @@ test('random trees with groups, folds, census people and every connection type n
               ch(document.querySelector('#cols'), c);
               a.UI.pack = pk;
               a.act('expand-all', document.body, {});
-              a.UI.famFocus = R() < 0.3 && S.families.length ? S.families[0].id : null;
+              a.UI.focusedGroupId = R() < 0.3 && S.families.length ? S.families[0].id : null;
               S.famCollapsed = S.families.filter(() => R() < 0.35).map(f => f.id);
-              a.UI.famLevel = R() < 0.2 ? 1 : 0;
+              a.UI.groupFoldLevel = R() < 0.2 ? 1 : 0;
               if (R() < 0.6) {
                 document.querySelector('[data-act=collapse-all]').click();
                 S.nodes.forEach(x => {

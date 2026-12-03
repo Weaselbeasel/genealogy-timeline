@@ -95,9 +95,15 @@ const blankData = (nodes, edges, extra) =>
     { nodes: nodes || [], edges: edges || [], events: [], tags: [], circles: [], lanes: [], collapsed: [], v: 2 },
     extra || {}
   );
+/** Waits until the app has finished reacting to the last action: no save, search or resize is pending, and two frames
+    have been drawn (some redraws wait for the next frame). Use this instead of a fixed pause. */
+async function settle(page) {
+  await page.waitForFunction(() => window.__gtm.idle());
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
 const rng = seed => {
   let r = seed >>> 0;
   return () => (r = (r * 1664525 + 1013904223) >>> 0) / 4294967296;
 };
 
-module.exports = { start, open, fixture, load, state, node, blankData, rng, ROOT };
+module.exports = { start, open, fixture, load, state, node, blankData, rng, settle, ROOT };

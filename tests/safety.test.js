@@ -1,7 +1,7 @@
 /* Typing never redraws the tree, and nothing replaces your data without asking and a way back. */
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { start, open, fixture, load, state } = require('./helpers');
+const { start, open, fixture, load, state, settle } = require('./helpers');
 
 let env;
 before(async () => {
@@ -19,7 +19,7 @@ const bible = async () => {
 test('typing in a name changes the data but does not redraw until Enter', async () => {
   const p = await bible();
   await p.evaluate(() => window.__gtm.select('node', 'n98', true));
-  await p.waitForTimeout(150);
+  await settle(p);
   const before = await p.evaluate(() => window.__gtm.S().nodes.find(n => n.id === 'n98').name);
   await p.evaluate(() => {
     window.__mut = 0;
@@ -37,7 +37,7 @@ test('typing in a name changes the data but does not redraw until Enter', async 
     'the name is kept as you type'
   );
   await p.keyboard.press('Enter');
-  await p.waitForTimeout(100);
+  await settle(p);
   assert.ok((await p.evaluate(() => window.__mut)) > 0, 'Enter redraws the tree');
   assert.equal(
     await p.evaluate(() => document.querySelector('#fName').classList.contains('okflash')),
@@ -50,7 +50,7 @@ test('typing in a name changes the data but does not redraw until Enter', async 
 test('Escape puts back what the field held before you typed', async () => {
   const p = await bible();
   await p.evaluate(() => window.__gtm.select('node', 'n98', true));
-  await p.waitForTimeout(150);
+  await settle(p);
   const before = await p.evaluate(() => document.querySelector('#fName').value);
   await p.focus('#fName');
   await p.keyboard.type('QQ');
@@ -77,11 +77,11 @@ test('import asks first, can be cancelled, and can be undone', async () => {
   assert.equal((await state(p)).nodes, total, 'cancel keeps everything');
   await p.click('[data-act=load-text]');
   await p.click('[data-act=import-ok]');
-  await p.waitForTimeout(200);
+  await settle(p);
   assert.equal((await state(p)).nodes, 5, 'the import replaced the tree');
   assert.equal(await p.evaluate(() => !document.querySelector('#toast').hidden), true, 'an undo message appears');
   await p.click('#toast [data-act=restore-backup]');
-  await p.waitForTimeout(200);
+  await settle(p);
   assert.equal((await state(p)).nodes, total, 'undo brings the old tree back');
   await p.click('[data-act=open-data]');
   assert.ok(
@@ -105,10 +105,10 @@ test('work survives a reload from the browser copy', async () => {
   const p = await open(env);
   await load(p, fixture('bible-current.json'));
   await p.evaluate(() => window.__gtm.select('node', 'n98', true));
-  await p.waitForTimeout(150);
+  await settle(p);
   await p.fill('#fName', 'Renamed person');
   await p.press('#fName', 'Enter');
-  await p.waitForTimeout(700);
+  await settle(p);
   await p.reload();
   await p.waitForFunction(() => window.__gtm);
   assert.equal(await p.evaluate(() => window.__gtm.S().nodes.find(n => n.id === 'n98').name), 'Renamed person');

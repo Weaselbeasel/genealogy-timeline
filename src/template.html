@@ -32,7 +32,7 @@
         <div class="sec" id="secCircles"></div>
         <div class="sec" id="secTags"></div>
         <div class="sec">
-          <div class="row" style="align-items:center"><h2 style="flex:1;margin:0">Lines</h2><button class="btn sm" data-act="line-new">+ New line</button></div>
+          <div class="row u-center"><h2 class="u-grow u-flush">Lines</h2><button class="btn sm" data-act="line-new">+ New line</button></div>
           <div class="legend" id="legend"></div>
         </div>
       </div>
@@ -43,8 +43,8 @@
         <button class="btn sm" data-act="expand-all">Expand all</button>
         <button class="btn sm" data-act="collapse-all">Collapse all</button>
         <button class="btn sm" data-act="fit">Fit to screen</button>
-        <label class="sel" style="display:flex;align-items:center;gap:6px;color:var(--muted)">Columns <select id="cols" aria-label="Tree columns"><option value="gen">Generation</option><option value="depth">Tree depth</option></select></label>
-        <label class="sel" style="display:flex;align-items:center;gap:6px;color:var(--muted)">Rows <select id="dens" aria-label="Row spacing"><option value="comfortable">Comfortable</option><option value="compact">Compact</option><option value="dense">Dense</option></select></label>
+        <label class="sel sel-inline">Columns <select id="cols" aria-label="Tree columns"><option value="gen">Generation</option><option value="depth">Tree depth</option></select></label>
+        <label class="sel sel-inline">Rows <select id="dens" aria-label="Row spacing"><option value="comfortable">Comfortable</option><option value="compact">Compact</option><option value="dense">Dense</option></select></label>
         <select id="lvl" aria-label="Show only the first levels of the tree" title="Open the tree down to a set number of levels"><option value="">Show levels&hellip;</option><option value="2">2 levels</option><option value="3">3 levels</option><option value="4">4 levels</option><option value="6">6 levels</option><option value="8">8 levels</option><option value="12">12 levels</option></select>
         <button class="btn sm on" id="btnPack" data-act="pack" aria-pressed="true" title="Slide branches together so thin early generations share empty rows beside tall later ones">Pack</button>
         <button class="btn sm" id="btnFocus" data-act="focus" disabled title="Collapse everything except the selected person's line and branch">Focus</button>
@@ -75,7 +75,7 @@
         <svg id="treeSvg" role="img" aria-label="Lineage tree">
           <g id="vp"><g id="gEdges"></g><g id="gNodes"></g></g>
         </svg>
-        <div id="famBanner" hidden></div><div class="t-empty" id="tEmpty" hidden><div class="empty"><b>Start your tree</b>Add a first person, then add their children, spouse or any other connection from the details panel. Give people dates to see them on the timeline.<div class="row" style="justify-content:center;margin-top:12px"><button class="btn primary" data-act="add-person">+ Person</button><button class="btn" data-act="open-data">Load a file</button></div></div></div>
+        <div id="famBanner" hidden></div><div class="t-empty" id="tEmpty" hidden><div class="empty"><b>Start your tree</b>Add a first person, then add their children, spouse or any other connection from the details panel. Give people dates to see them on the timeline.<div class="row empty-actions"><button class="btn primary" data-act="add-person">+ Person</button><button class="btn" data-act="open-data">Load a file</button></div></div></div>
         <div class="hint">Drag or scroll to pan, pinch or Ctrl and scroll to zoom, click a name to edit, double-click or use the circle to open a branch.</div>
       </div>
 
@@ -96,7 +96,7 @@
             <span><i class="lg-pt"></i>Single date</span>
             <span><i class="lg-pt est"></i>Estimated single date</span>
             <span><i class="lg-bar ev"></i>Event (dashed)</span>
-            <span id="gcount" style="margin-left:auto"></span>
+            <span id="gcount" class="u-push-right"></span>
           </div>
         </div>
       </div>
@@ -111,7 +111,7 @@
 <div id="dlg" hidden>
   <div class="box" role="dialog" aria-label="Import and export">
     <div class="sec">
-      <div class="row"><h2 style="flex:1">Import and export</h2><button class="icon" data-act="close-data" aria-label="Close">&times;</button></div>
+      <div class="row"><h2 class="u-grow">Import and export</h2><button class="icon" data-act="close-data" aria-label="Close">&times;</button></div>
       <div class="note">Everything is stored in this browser. Download a backup file to keep your work safe, then load it again here from a file or by pasting its text.</div>
       <textarea id="dlgText" spellcheck="false" aria-label="Data as JSON"></textarea>
       <div class="row">
