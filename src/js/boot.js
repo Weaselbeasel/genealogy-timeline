@@ -43,6 +43,8 @@ window.__gtm = {
   toP: toDecimalYear,
   spanText: dateSpanText,
   syncView,
+  /** Every action name a button can use, so tests can check none is misspelt. */
+  actionNames: () => Object.keys(ACTIONS),
   /** True once nothing is waiting to run: no pending save, search or resize redraw. */
   idle: () => !savePending && searchTimerId === null && resizeTimerId === null,
 };

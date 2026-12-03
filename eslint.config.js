@@ -18,7 +18,8 @@ function sharedNames() {
   for (const file of fs.readdirSync(SCRIPT_DIR).filter(name => name.endsWith('.js'))) {
     const ast = espree.parse(fs.readFileSync(path.join(SCRIPT_DIR, file), 'utf8'), PARSER_OPTIONS);
     for (const node of ast.body) {
-      if ((node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') && node.id) names[node.id.name] = 'writable';
+      if ((node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') && node.id)
+        names[node.id.name] = 'writable';
       if (node.type === 'VariableDeclaration')
         node.declarations.forEach(d => {
           if (d.id.type === 'Identifier') names[d.id.name] = 'writable';

@@ -1,11 +1,14 @@
 {
   "name": "genealogy-timeline",
-  "version": "32.0.0",
+  "version": "33.0.0",
   "private": true,
   "description": "Genealogy Timeline Maker: a family tree and a timeline in one offline web app.",
   "scripts": {
     "build": "python3 tools/build.py",
     "build:artifact": "python3 tools/build.py --artifact",
+    "lint": "eslint .",
+    "format": "prettier --write \"src/js/*.js\" \"src/css/*.css\" \"tests/*.js\" sw.js eslint.config.js",
+    "format:check": "prettier --check \"src/js/*.js\" \"src/css/*.css\" \"tests/*.js\" sw.js eslint.config.js",
     "test": "python3 tools/build.py && node --test --test-concurrency=1 tests/*.test.js",
     "test:stress": "python3 tools/build.py && STRESS=1 node --test --test-concurrency=1 tests/*.test.js"
   },
@@ -15,6 +18,7 @@
     "@fontsource/ibm-plex-sans": "^5.3.0",
     "@fontsource/instrument-serif": "^5.3.0",
     "eslint": "^9.39.5",
+    "espree": "^10.4.0",
     "globals": "^17.15.0",
     "playwright": "1.63.0",
     "prettier": "^3.10.1"

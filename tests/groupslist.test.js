@@ -198,7 +198,11 @@ test('search results can still be highlighted, and the search survives the panel
   await p.fill('#famQ', 'mid');
   await p.click('#famList [data-act=fam-hl]');
   await settle(p);
-  assert.equal(await p.evaluate(() => window.__gtm.UI.highlightedGroupId), '4', 'highlighting works from a search result');
+  assert.equal(
+    await p.evaluate(() => window.__gtm.UI.highlightedGroupId),
+    '4',
+    'highlighting works from a search result'
+  );
   assert.equal(
     await p.evaluate(() => document.querySelector('#famQ').value),
     'mid',

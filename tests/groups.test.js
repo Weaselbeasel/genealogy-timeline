@@ -262,7 +262,11 @@ test('highlighting a group whose people were folded away opens them up and bring
     window.__gtm.toggleCOL('p');
     window.__gtm.drawTree();
   });
-  assert.equal(await p.evaluate(() => !!window.__gtm.layout().boxes.get('c')), false, 'set-up: the child is folded away');
+  assert.equal(
+    await p.evaluate(() => !!window.__gtm.layout().boxes.get('c')),
+    false,
+    'set-up: the child is folded away'
+  );
   await p.click('[data-act=fam-hl][data-id="f1"]');
   await settle(p);
   const r = await p.evaluate(() => {

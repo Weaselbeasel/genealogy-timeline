@@ -200,24 +200,29 @@ function treeNodesHtml() {
   return html`${nodes}`;
 }
 
-function treeNodeHtml(box, filtering) {
-  const person = box.person,
-    nodeHeight = density.nodeHeight,
-    dated = person.s != null,
-    hit = filtering && itemMatches(person),
-    folded = foldedGroupOf.has(person.id),
+/** CSS classes for a person's node: folded group, dimmed by a filter or show-only, selected, matched by search. */
+function treeNodeClasses(person, filtering) {
+  const hit = filtering && itemMatches(person),
     inFocusedGroup = (index.groupMembers.get(UI.focusedGroupId) || new Set()).has(person.id);
-  const classes = classList([
+  return classList([
     'nd',
     'k-' + person.kind,
     person.genEst && 'gest',
-    folded && 'fb',
+    foldedGroupOf.has(person.id) && 'fb',
     focusedGroupKeep && !inFocusedGroup && 'dim',
-    dated && 'dated',
+    person.s != null && 'dated',
     UI.selectedKind === 'node' && UI.selectedId === person.id && 'sel',
     filtering && !hit && 'dim',
     hit && 'hit',
   ]);
+}
+
+function treeNodeHtml(box, filtering) {
+  const person = box.person,
+    nodeHeight = density.nodeHeight,
+    dated = person.s != null,
+    folded = foldedGroupOf.has(person.id),
+    classes = treeNodeClasses(person, filtering);
   const mainGroup = index.mainGroupOf.get(person.id);
   const tooltip =
     displayName(person) +

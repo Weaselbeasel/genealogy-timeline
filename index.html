@@ -3533,24 +3533,29 @@ function treeNodesHtml() {
   return html`${nodes}`;
 }
 
-function treeNodeHtml(box, filtering) {
-  const person = box.person,
-    nodeHeight = density.nodeHeight,
-    dated = person.s != null,
-    hit = filtering && itemMatches(person),
-    folded = foldedGroupOf.has(person.id),
+/** CSS classes for a person's node: folded group, dimmed by a filter or show-only, selected, matched by search. */
+function treeNodeClasses(person, filtering) {
+  const hit = filtering && itemMatches(person),
     inFocusedGroup = (index.groupMembers.get(UI.focusedGroupId) || new Set()).has(person.id);
-  const classes = classList([
+  return classList([
     'nd',
     'k-' + person.kind,
     person.genEst && 'gest',
-    folded && 'fb',
+    foldedGroupOf.has(person.id) && 'fb',
     focusedGroupKeep && !inFocusedGroup && 'dim',
-    dated && 'dated',
+    person.s != null && 'dated',
     UI.selectedKind === 'node' && UI.selectedId === person.id && 'sel',
     filtering && !hit && 'dim',
     hit && 'hit',
   ]);
+}
+
+function treeNodeHtml(box, filtering) {
+  const person = box.person,
+    nodeHeight = density.nodeHeight,
+    dated = person.s != null,
+    folded = foldedGroupOf.has(person.id),
+    classes = treeNodeClasses(person, filtering);
   const mainGroup = index.mainGroupOf.get(person.id);
   const tooltip =
     displayName(person) +
@@ -4369,165 +4374,135 @@ function focusTimelineOn(id, kind) {
   renderInspector();
 }
 
+/* Where a box's ends and middle are, for connection lines (a single date is a diamond around x1). */
+const boxLeft = box => (box.hasSpan ? box.x1 : box.x1 - TIMELINE_GEOMETRY.diamondHalf);
+const boxRight = box => (box.hasSpan ? box.x2 : box.x1 + TIMELINE_GEOMETRY.diamondHalf);
+const boxMiddleY = box => box.y + TIMELINE_GEOMETRY.rowHeight / 2;
+const boxHalfHeight = box => (box.hasSpan ? TIMELINE_GEOMETRY.barHeight / 2 : TIMELINE_GEOMETRY.diamondHalf);
+
+/** An arrow from a parent's box to a child's: the line and its head. Null when a same-row child starts before the
+    parent ends, as there is no room to draw it. */
+function arrowPaths(parent, child) {
+  const headLength = TIMELINE_ARROW.headLength,
+    headHalf = TIMELINE_ARROW.headHalfWidth;
+  if (Math.abs(boxMiddleY(parent) - boxMiddleY(child)) < TIMELINE_ARROW.sameRow) {
+    const startX = boxRight(parent),
+      endX = boxLeft(child),
+      y = boxMiddleY(parent);
+    if (endX < startX) return null;
+    return {
+      path: `M${startX} ${y} L${endX} ${y}`,
+      head: `M${endX - headLength} ${y - headHalf} L${endX} ${y} L${endX - headLength} ${y + headHalf}`,
+    };
+  }
+  const down = boxMiddleY(child) > boxMiddleY(parent),
+    childStart = boxLeft(child) + (child.hasSpan ? 0 : TIMELINE_GEOMETRY.diamondHalf),
+    startX = Math.min(Math.max(childStart, boxLeft(parent)), boxRight(parent)),
+    startY = down ? boxMiddleY(parent) + boxHalfHeight(parent) : boxMiddleY(parent) - boxHalfHeight(parent),
+    endX = child.x1,
+    endY = down ? boxMiddleY(child) - boxHalfHeight(child) : boxMiddleY(child) + boxHalfHeight(child),
+    midY = (startY + endY) / 2,
+    direction = down ? 1 : -1;
+  const path =
+    Math.abs(startX - endX) < TIMELINE_ARROW.straight
+      ? `M${startX} ${startY} L${endX} ${endY}`
+      : `M${startX} ${startY} C${startX} ${midY} ${endX} ${midY} ${endX} ${endY}`;
+  const headY = endY - headLength * direction;
+  return { path, head: `M${endX - headHalf} ${headY} L${endX} ${endY} L${endX + headHalf} ${headY}` };
+}
+
+/** A spouse or other link: straight across within a row, straight down where the boxes share years, else a curve. */
+function sideLinkPath(first, second) {
+  const left = boxRight(first) < boxLeft(second) ? first : second,
+    right = left === first ? second : first;
+  if (Math.abs(boxMiddleY(first) - boxMiddleY(second)) < TIMELINE_ARROW.sameRow)
+    return `M${boxRight(left)} ${boxMiddleY(left)} L${boxLeft(right)} ${boxMiddleY(right)}`;
+  const overlapLeft = Math.max(boxLeft(first), boxLeft(second)),
+    overlapRight = Math.min(boxRight(first), boxRight(second));
+  if (overlapRight >= overlapLeft) {
+    const upper = boxMiddleY(first) <= boxMiddleY(second) ? first : second,
+      lower = upper === first ? second : first,
+      x = (overlapLeft + overlapRight) / 2;
+    return `M${x} ${boxMiddleY(upper) + boxHalfHeight(upper)} L${x} ${boxMiddleY(lower) - boxHalfHeight(lower)}`;
+  }
+  const midX = (boxRight(left) + boxLeft(right)) / 2;
+  return `M${boxRight(left)} ${boxMiddleY(left)} C${midX} ${boxMiddleY(left)} ${midX} ${boxMiddleY(right)} ${boxLeft(right)} ${boxMiddleY(right)}`;
+}
+
+/** Inline style for a connection without a named line: parent lines in ink unless recoloured, spouses in red unless
+    recoloured, and a dashed warning colour for a child dated before the parent. */
+function connectionStyle(type, hasNamedLine, dateIssue) {
+  if (dateIssue) return 'stroke:var(--warn);stroke-dasharray:4 3;stroke-width:2;opacity:1';
+  if (hasNamedLine) return '';
+  if (isDescentLink(type)) {
+    const builtIn = state.lineStyles[type === EDGE_TYPE.DESCENDANT ? 'desc' : 'pc'];
+    return builtIn && isHexColor(builtIn.color) ? '' : 'stroke:var(--ink);opacity:.7';
+  }
+  if (type === EDGE_TYPE.SPOUSE) {
+    const builtIn = state.lineStyles.spouse;
+    const color = builtIn && isHexColor(builtIn.color) ? builtIn.color : SPOUSE_LINE_COLOR;
+    return `stroke:${color};stroke-dasharray:none;stroke-width:2`;
+  }
+  return '';
+}
+
+/** Arrowheads are always solid, and follow the line's warning or ink colour. */
+const arrowHeadStyle = (lineStyle, dateIssue) =>
+  'stroke-dasharray:none' +
+  (dateIssue ? ';stroke:var(--warn);stroke-width:2;opacity:1' : lineStyle ? ';stroke:var(--ink);opacity:.7' : '');
+
+/** "edge pc", "edge spouse ln-l3 dim" and so on. */
+function connectionClasses(edge, hasNamedLine, dim) {
+  const type = edge.type;
+  const kind = isDescentLink(type)
+    ? type === EDGE_TYPE.DESCENDANT
+      ? 'desc'
+      : 'pc'
+    : type === EDGE_TYPE.SPOUSE
+      ? 'spouse'
+      : 'link';
+  return 'edge ' + kind + (hasNamedLine ? ' ln-' + edge.line : '') + (dim ? ' dim' : '');
+}
+
 /** Connections drawn between bars: an arrow from parent to child, a red line between spouses, a faint dotted line for
     other links. By default only the selected person's connections (and the focused person's close ones) show.
     "All connections" shows every one. */
 function timelineConnections(placed, width, focusPlacement) {
-  const half = TIMELINE_GEOMETRY.diamondHalf,
-    margin = TIMELINE_GEOMETRY.offscreenMargin;
+  const margin = TIMELINE_GEOMETRY.offscreenMargin;
   const boxOf = new Map();
   placed.forEach(box => {
     if (box.kind === 'node') boxOf.set(box.item.id, box);
   });
   const selected = UI.selectedKind === 'node' && UI.selectedId && boxOf.has(UI.selectedId) ? UI.selectedId : null,
     focused = focusPlacement && UI.timelineFocusKind === 'node' ? UI.timelineFocusId : null;
-  const leftOf = box => (box.hasSpan ? box.x1 : box.x1 - half),
-    rightOf = box => (box.hasSpan ? box.x2 : box.x1 + half),
-    middleY = box => box.y + TIMELINE_GEOMETRY.rowHeight / 2,
-    halfHeight = box => (box.hasSpan ? TIMELINE_GEOMETRY.barHeight / 2 : half);
   const focusedGroup = UI.focusedGroupId ? index.groupMembers.get(UI.focusedGroupId) || new Set() : null;
+  const isShown = (edge, from, to) => {
+    if (UI.timelineAllConnections) return true;
+    const touchesSelected = selected && (edge.a === selected || edge.b === selected);
+    const nearFocus = focused && !from.dim && !to.dim && (from.isFocus || to.isFocus || from.near || to.near);
+    return touchesSelected || nearFocus;
+  };
+  const offScreen = (from, to) =>
+    Math.max(boxRight(from), boxRight(to)) < -margin || Math.min(boxLeft(from), boxLeft(to)) > width + margin;
   const lines = [];
   state.edges.forEach(edge => {
     const from = boxOf.get(edge.a),
       to = boxOf.get(edge.b);
-    if (!from || !to || from === to) return;
-    if (!UI.timelineAllConnections) {
-      const touchesSelected = selected && (edge.a === selected || edge.b === selected);
-      const nearFocus = focused && !from.dim && !to.dim && (from.isFocus || to.isFocus || from.near || to.near);
-      if (!touchesSelected && !nearFocus) return;
-    }
-    if (Math.max(rightOf(from), rightOf(to)) < -margin || Math.min(leftOf(from), leftOf(to)) > width + margin) return;
+    if (!from || !to || from === to || !isShown(edge, from, to) || offScreen(from, to)) return;
     const type = edge.type,
-      lineClass = edge.line && lineById(edge.line) ? ' ln-' + edge.line : '',
-      outsideGroup = focusedGroup && (!focusedGroup.has(from.item.id) || !focusedGroup.has(to.item.id)),
-      dimClass = from.dim || to.dim || outsideGroup ? ' dim' : '';
-    const isArrow = isDescentLink(type);
-    let path = '',
-      head = '';
-    if (isArrow) {
-      const parent = from,
-        child = to;
-      const sameRow = Math.abs(middleY(parent) - middleY(child)) < TIMELINE_ARROW.sameRow;
-      if (sameRow) {
-        const startX = rightOf(parent),
-          endX = leftOf(child),
-          y = middleY(parent);
-        if (endX < startX) return;
-        path = 'M' + startX + ' ' + y + ' L' + endX + ' ' + y;
-        head =
-          'M' +
-          (endX - TIMELINE_ARROW.headLength) +
-          ' ' +
-          (y - TIMELINE_ARROW.headHalfWidth) +
-          ' L' +
-          endX +
-          ' ' +
-          y +
-          ' L' +
-          (endX - TIMELINE_ARROW.headLength) +
-          ' ' +
-          (y + TIMELINE_ARROW.headHalfWidth);
-      } else {
-        const down = middleY(child) > middleY(parent),
-          startX = Math.min(Math.max(leftOf(child) + (child.hasSpan ? 0 : half), leftOf(parent)), rightOf(parent)),
-          startY = down ? middleY(parent) + halfHeight(parent) : middleY(parent) - halfHeight(parent),
-          endX = child.x1,
-          endY = down ? middleY(child) - halfHeight(child) : middleY(child) + halfHeight(child),
-          midY = (startY + endY) / 2,
-          direction = down ? 1 : -1;
-        path =
-          Math.abs(startX - endX) < TIMELINE_ARROW.straight
-            ? 'M' + startX + ' ' + startY + ' L' + endX + ' ' + endY
-            : 'M' +
-              startX +
-              ' ' +
-              startY +
-              ' C' +
-              startX +
-              ' ' +
-              midY +
-              ' ' +
-              endX +
-              ' ' +
-              midY +
-              ' ' +
-              endX +
-              ' ' +
-              endY;
-        head =
-          'M' +
-          (endX - TIMELINE_ARROW.headHalfWidth) +
-          ' ' +
-          (endY - TIMELINE_ARROW.headLength * direction) +
-          ' L' +
-          endX +
-          ' ' +
-          endY +
-          ' L' +
-          (endX + TIMELINE_ARROW.headHalfWidth) +
-          ' ' +
-          (endY - TIMELINE_ARROW.headLength * direction);
-      }
-    } else {
-      const upper = middleY(from) <= middleY(to) ? from : to,
-        lower = upper === from ? to : from,
-        overlapLeft = Math.max(leftOf(from), leftOf(to)),
-        overlapRight = Math.min(rightOf(from), rightOf(to));
-      const leftBox = rightOf(from) < leftOf(to) ? from : to,
-        rightBox = leftBox === from ? to : from;
-      if (Math.abs(middleY(from) - middleY(to)) < TIMELINE_ARROW.sameRow) {
-        path = 'M' + rightOf(leftBox) + ' ' + middleY(leftBox) + ' L' + leftOf(rightBox) + ' ' + middleY(rightBox);
-      } else if (overlapRight >= overlapLeft) {
-        const x = (overlapLeft + overlapRight) / 2;
-        path =
-          'M' + x + ' ' + (middleY(upper) + halfHeight(upper)) + ' L' + x + ' ' + (middleY(lower) - halfHeight(lower));
-      } else {
-        const midX = (rightOf(leftBox) + leftOf(rightBox)) / 2;
-        path =
-          'M' +
-          rightOf(leftBox) +
-          ' ' +
-          middleY(leftBox) +
-          ' C' +
-          midX +
-          ' ' +
-          middleY(leftBox) +
-          ' ' +
-          midX +
-          ' ' +
-          middleY(rightBox) +
-          ' ' +
-          leftOf(rightBox) +
-          ' ' +
-          middleY(rightBox);
-      }
-    }
-    const kindClass = isArrow
-      ? type === EDGE_TYPE.DESCENDANT
-        ? 'desc'
-        : 'pc'
-      : type === EDGE_TYPE.SPOUSE
-        ? 'spouse'
-        : 'link';
-    const classes = 'edge ' + kindClass + lineClass + dimClass;
-    const dateIssue = index.dateIssueEdges && index.dateIssueEdges.has(edge.id);
-    let style = '';
-    if (isArrow && !lineClass) {
-      const builtIn = state.lineStyles[type === EDGE_TYPE.DESCENDANT ? 'desc' : 'pc'];
-      if (!(builtIn && isHexColor(builtIn.color))) style = 'stroke:var(--ink);opacity:.7';
-    }
-    if (type === EDGE_TYPE.SPOUSE && !lineClass) {
-      const builtIn = state.lineStyles.spouse;
-      style = `stroke:${builtIn && isHexColor(builtIn.color) ? builtIn.color : SPOUSE_LINE_COLOR};stroke-dasharray:none;stroke-width:2`;
-    }
-    if (dateIssue) style = 'stroke:var(--warn);stroke-dasharray:4 3;stroke-width:2;opacity:1';
-    lines.push(html`<path class="${classes}" ${style && html` style="${style}"`} d="${path}"/>`);
-    if (isArrow && head) {
-      const headStyle =
-        'stroke-dasharray:none' +
-        (dateIssue ? ';stroke:var(--warn);stroke-width:2;opacity:1' : style ? ';stroke:var(--ink);opacity:.7' : '');
-      lines.push(html`<path class="${classes}" style="${headStyle}" d="${head}"/>`);
-    }
+      isArrow = isDescentLink(type),
+      arrow = isArrow ? arrowPaths(from, to) : null;
+    if (isArrow && !arrow) return;
+    const hasNamedLine = !!(edge.line && lineById(edge.line)),
+      outsideGroup = !!focusedGroup && (!focusedGroup.has(from.item.id) || !focusedGroup.has(to.item.id)),
+      classes = connectionClasses(edge, hasNamedLine, from.dim || to.dim || outsideGroup);
+    const dateIssue = !!(index.dateIssueEdges && index.dateIssueEdges.has(edge.id));
+    const style = connectionStyle(type, hasNamedLine, dateIssue);
+    lines.push(
+      html`<path class="${classes}"${style && html` style="${style}"`} d="${isArrow ? arrow.path : sideLinkPath(from, to)}"/>`
+    );
+    if (isArrow && arrow.head)
+      lines.push(html`<path class="${classes}" style="${arrowHeadStyle(style, dateIssue)}" d="${arrow.head}"/>`);
   });
   return lines.length ? html`<g class="tl-ar">${lines}</g>` : '';
 }
@@ -4677,66 +4652,72 @@ function bandsHtml(focus, headings, xOf, width, chartHeight) {
 
 /** Bars, diamonds and names, plus the fading gradients for estimated dates. */
 function barsHtml(placed, xOf, width) {
-  const geometry = TIMELINE_GEOMETRY,
-    margin = geometry.offscreenMargin,
-    half = geometry.diamondHalf;
+  const margin = TIMELINE_GEOMETRY.offscreenMargin;
   const focusedGroup = UI.focusedGroupId ? index.groupMembers.get(UI.focusedGroupId) || new Set() : null;
   const gradients = [],
     shapes = [];
   placed.forEach(box => {
-    const item = box.item,
-      middleY = box.y + geometry.rowHeight / 2,
-      color = itemColor(item);
     if (box.right < -margin || box.left > width + margin) return;
+    const item = box.item;
     const classes =
       (box.dim || (focusedGroup && !focusedGroup.has(item.id)) ? ' dim' : '') +
       (UI.selectedId === item.id ? ' sel' : '') +
       (box.isFocus ? ' foc' : '') +
       (box.kind === 'node' && index.dateIssuePeople.has(item.id) ? ' warn' : '');
-    const labelY = middleY + geometry.textBaseline;
-    if (!box.hasSpan) {
-      const x = box.x1,
-        estimated = item.sEst;
-      const points = `${x},${middleY - half} ${x + half},${middleY} ${x},${middleY + half} ${x - half},${middleY}`;
-      const pointClass = 'pt' + (estimated ? ' est' : '') + (box.kind === 'event' ? ' ev' : '');
-      shapes.push(
-        html`<g class="it${classes}" style="--c:${color}" data-k="${box.kind}" data-id="${item.id}">${estimated && html`<circle class="halo" cx="${x}" cy="${middleY}" r="${geometry.haloRadius}"/>`}<polygon class="${pointClass}" points="${points}"/><text class="g-nm out" x="${x + geometry.pointLabelX}" y="${labelY}">${box.label}</text></g>`
-      );
-      return;
-    }
-    const x = box.x1,
-      barWidth = box.w;
-    let fill = '';
-    if (item.sEst || item.eEst) {
-      const fadeShare = Math.min(geometry.fadeShare, geometry.fadeMax / barWidth),
-        gradientId = 'gr' + gradients.length;
-      const stops = [
-        item.sEst
-          ? html`<stop class="gs" offset="0" stop-opacity="0"/><stop class="gs" offset="${fadeShare}" stop-opacity="1"/>`
-          : html`<stop class="gs" offset="0" stop-opacity="1"/>`,
-        item.eEst
-          ? html`<stop class="gs" offset="${1 - fadeShare}" stop-opacity="1"/><stop class="gs" offset="1" stop-opacity="0"/>`
-          : html`<stop class="gs" offset="1" stop-opacity="1"/>`,
-      ];
-      gradients.push(
-        html`<linearGradient id="${gradientId}" gradientUnits="userSpaceOnUse" x1="${x}" x2="${x + barWidth}" y1="0" y2="0" style="--c:${color}">${stops}</linearGradient>`
-      );
-      /* An inline style, because the stylesheet's solid .bar fill would override a fill attribute. */
-      fill = 'fill:url(#' + gradientId + ')';
-    }
-    const textX = box.labelInside
-      ? Math.min(
-          Math.max(x + box.fadeStart, 0) + geometry.labelInset,
-          x + barWidth - box.fadeEnd - box.labelWidth - geometry.labelInset
-        )
-      : x + barWidth + geometry.labelAfterBar;
-    const barClass = 'bar' + (item.sEst || item.eEst ? '' : ' exact') + (box.kind === 'event' ? ' ev' : '');
-    const barY = box.y + (geometry.rowHeight - geometry.barHeight) / 2;
-    shapes.push(
-      html`<g class="it${classes}" style="--c:${color}" data-k="${box.kind}" data-id="${item.id}"><rect class="${barClass}" style="${fill}" x="${x}" y="${barY}" width="${barWidth}" height="${geometry.barHeight}" rx="${geometry.barRadius}"/><text class="g-nm ${box.labelInside ? 'in' : 'out'}" ${box.labelInside && html` style="fill:${textColorOn(color)}"`} x="${textX}" y="${labelY}">${box.label}</text></g>`
-    );
+    shapes.push(box.hasSpan ? barHtml(box, classes, gradients) : pointHtml(box, classes));
   });
   return { gradients: html`${gradients}`, shapes: html`${shapes}` };
+}
+
+/** A single date: a diamond (ringed when estimated) with the name after it. */
+function pointHtml(box, classes) {
+  const geometry = TIMELINE_GEOMETRY,
+    half = geometry.diamondHalf,
+    item = box.item,
+    x = box.x1,
+    middleY = box.y + geometry.rowHeight / 2,
+    estimated = item.sEst;
+  const points = `${x},${middleY - half} ${x + half},${middleY} ${x},${middleY + half} ${x - half},${middleY}`;
+  const pointClass = 'pt' + (estimated ? ' est' : '') + (box.kind === 'event' ? ' ev' : '');
+  return html`<g class="it${classes}" style="--c:${itemColor(item)}" data-k="${box.kind}" data-id="${item.id}">${estimated && html`<circle class="halo" cx="${x}" cy="${middleY}" r="${geometry.haloRadius}"/>`}<polygon class="${pointClass}" points="${points}"/><text class="g-nm out" x="${x + geometry.pointLabelX}" y="${middleY + geometry.textBaseline}">${box.label}</text></g>`;
+}
+
+/** A start and end: a bar with its name inside or after it. Estimated ends fade, through a gradient added to
+    gradients. */
+function barHtml(box, classes, gradients) {
+  const geometry = TIMELINE_GEOMETRY,
+    item = box.item,
+    color = itemColor(item),
+    x = box.x1,
+    barWidth = box.w,
+    middleY = box.y + geometry.rowHeight / 2;
+  let fill = '';
+  if (item.sEst || item.eEst) {
+    const fadeShare = Math.min(geometry.fadeShare, geometry.fadeMax / barWidth),
+      gradientId = 'gr' + gradients.length;
+    const stops = [
+      item.sEst
+        ? html`<stop class="gs" offset="0" stop-opacity="0"/><stop class="gs" offset="${fadeShare}" stop-opacity="1"/>`
+        : html`<stop class="gs" offset="0" stop-opacity="1"/>`,
+      item.eEst
+        ? html`<stop class="gs" offset="${1 - fadeShare}" stop-opacity="1"/><stop class="gs" offset="1" stop-opacity="0"/>`
+        : html`<stop class="gs" offset="1" stop-opacity="1"/>`,
+    ];
+    gradients.push(
+      html`<linearGradient id="${gradientId}" gradientUnits="userSpaceOnUse" x1="${x}" x2="${x + barWidth}" y1="0" y2="0" style="--c:${color}">${stops}</linearGradient>`
+    );
+    /* An inline style, because the stylesheet's solid .bar fill would override a fill attribute. */
+    fill = 'fill:url(#' + gradientId + ')';
+  }
+  const textX = box.labelInside
+    ? Math.min(
+        Math.max(x + box.fadeStart, 0) + geometry.labelInset,
+        x + barWidth - box.fadeEnd - box.labelWidth - geometry.labelInset
+      )
+    : x + barWidth + geometry.labelAfterBar;
+  const barClass = 'bar' + (item.sEst || item.eEst ? '' : ' exact') + (box.kind === 'event' ? ' ev' : '');
+  const barY = box.y + (geometry.rowHeight - geometry.barHeight) / 2;
+  return html`<g class="it${classes}" style="--c:${color}" data-k="${box.kind}" data-id="${item.id}"><rect class="${barClass}" style="${fill}" x="${x}" y="${barY}" width="${barWidth}" height="${geometry.barHeight}" rx="${geometry.barRadius}"/><text class="g-nm ${box.labelInside ? 'in' : 'out'}"${box.labelInside && html` style="fill:${textColorOn(color)}"`} x="${textX}" y="${middleY + geometry.textBaseline}">${box.label}</text></g>`;
 }
 
 /** The banner over the timeline: a message, the focused item, or the group shown on its own. */
@@ -6067,32 +6048,43 @@ function datedFileName(prefix, extension) {
 /** Saves a file: the claude.ai download capability when present, the share sheet on iPad and iPhone, else a normal
     browser download. @returns {Promise<'saved'|'declined'|'started'|'failed'>} */
 async function saveFile(name, text, type = JSON_TYPE) {
+  return (
+    (await saveThroughClaude(name, text)) ||
+    (await saveThroughShareSheet(name, text, type)) ||
+    browserDownload(name, text, type)
+  );
+}
+/** Inside claude.ai: its own download prompt. Null when not available. */
+async function saveThroughClaude(name, text) {
   try {
-    if (window.claude && typeof window.claude.use === 'function') {
-      const downloads = await window.claude.use('downloads');
-      if (downloads) {
-        try {
-          await downloads.save({ filename: name, data: text });
-          return 'saved';
-        } catch (err) {
-          return err && err.code === 'declined' ? 'declined' : 'failed';
-        }
-      }
+    const downloads =
+      window.claude && typeof window.claude.use === 'function' && (await window.claude.use('downloads'));
+    if (!downloads) return null;
+    try {
+      await downloads.save({ filename: name, data: text });
+      return 'saved';
+    } catch (err) {
+      return err && err.code === 'declined' ? 'declined' : 'failed';
     }
   } catch (e) {
-    /* not inside claude.ai: carry on */
+    return null;
   }
+}
+/** On iPad and iPhone: the share sheet, which offers Save to Files. Null when not available. */
+async function saveThroughShareSheet(name, text, type) {
   try {
     const file = typeof File === 'function' ? new File([text], name, { type }) : null;
     const isAppleTouch =
       navigator.maxTouchPoints > 1 && /Mac|iPad|iPhone/.test(navigator.platform || navigator.userAgent || '');
-    if (isAppleTouch && file && navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({ files: [file], title: name });
-      return 'saved';
-    }
+    if (!isAppleTouch || !file || !navigator.canShare || !navigator.canShare({ files: [file] })) return null;
+    await navigator.share({ files: [file], title: name });
+    return 'saved';
   } catch (err) {
-    if (err && err.name === 'AbortError') return 'declined';
+    return err && err.name === 'AbortError' ? 'declined' : null;
   }
+}
+/** Everywhere else: an ordinary download link. */
+function browserDownload(name, text, type) {
   try {
     const url = URL.createObjectURL(new Blob([text], { type }));
     const link = document.createElement('a');
@@ -7198,6 +7190,8 @@ window.__gtm = {
   toP: toDecimalYear,
   spanText: dateSpanText,
   syncView,
+  /** Every action name a button can use, so tests can check none is misspelt. */
+  actionNames: () => Object.keys(ACTIONS),
   /** True once nothing is waiting to run: no pending save, search or resize redraw. */
   idle: () => !savePending && searchTimerId === null && resizeTimerId === null,
 };

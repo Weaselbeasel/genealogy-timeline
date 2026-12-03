@@ -17,32 +17,43 @@ function datedFileName(prefix, extension) {
 /** Saves a file: the claude.ai download capability when present, the share sheet on iPad and iPhone, else a normal
     browser download. @returns {Promise<'saved'|'declined'|'started'|'failed'>} */
 async function saveFile(name, text, type = JSON_TYPE) {
+  return (
+    (await saveThroughClaude(name, text)) ||
+    (await saveThroughShareSheet(name, text, type)) ||
+    browserDownload(name, text, type)
+  );
+}
+/** Inside claude.ai: its own download prompt. Null when not available. */
+async function saveThroughClaude(name, text) {
   try {
-    if (window.claude && typeof window.claude.use === 'function') {
-      const downloads = await window.claude.use('downloads');
-      if (downloads) {
-        try {
-          await downloads.save({ filename: name, data: text });
-          return 'saved';
-        } catch (err) {
-          return err && err.code === 'declined' ? 'declined' : 'failed';
-        }
-      }
+    const downloads =
+      window.claude && typeof window.claude.use === 'function' && (await window.claude.use('downloads'));
+    if (!downloads) return null;
+    try {
+      await downloads.save({ filename: name, data: text });
+      return 'saved';
+    } catch (err) {
+      return err && err.code === 'declined' ? 'declined' : 'failed';
     }
   } catch (e) {
-    /* not inside claude.ai: carry on */
+    return null;
   }
+}
+/** On iPad and iPhone: the share sheet, which offers Save to Files. Null when not available. */
+async function saveThroughShareSheet(name, text, type) {
   try {
     const file = typeof File === 'function' ? new File([text], name, { type }) : null;
     const isAppleTouch =
       navigator.maxTouchPoints > 1 && /Mac|iPad|iPhone/.test(navigator.platform || navigator.userAgent || '');
-    if (isAppleTouch && file && navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({ files: [file], title: name });
-      return 'saved';
-    }
+    if (!isAppleTouch || !file || !navigator.canShare || !navigator.canShare({ files: [file] })) return null;
+    await navigator.share({ files: [file], title: name });
+    return 'saved';
   } catch (err) {
-    if (err && err.name === 'AbortError') return 'declined';
+    return err && err.name === 'AbortError' ? 'declined' : null;
   }
+}
+/** Everywhere else: an ordinary download link. */
+function browserDownload(name, text, type) {
   try {
     const url = URL.createObjectURL(new Blob([text], { type }));
     const link = document.createElement('a');
