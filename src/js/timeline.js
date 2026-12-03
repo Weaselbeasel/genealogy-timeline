@@ -1,37 +1,38 @@
 /* ---------- Timeline ---------- */
-const RH = 26,
-  BH = 18,
-  GAP = 6,
-  NEAR = 3;
-const TW = new Map();
-let _cx = null;
-function textW(s) {
-  let w = TW.get(s);
+const TIMELINE_ROW_HEIGHT = 26,
+  TIMELINE_BAR_HEIGHT = 18,
+  TIMELINE_LABEL_GAP = 6,
+  FOCUS_NEAR_HOPS = 3;
+const textWidthCache = new Map();
+let measureContext = null;
+function textWidth(text) {
+  let w = textWidthCache.get(text);
   if (w != null) return w;
-  if (TW.size > 6000) TW.clear();
-  if (!_cx) _cx = document.createElement('canvas').getContext('2d');
-  _cx.font = '500 11.5px ' + (getComputedStyle(document.body).getPropertyValue('--font-body') || 'sans-serif');
-  w = _cx.measureText(s).width;
-  TW.set(s, w);
+  if (textWidthCache.size > 6000) textWidthCache.clear();
+  if (!measureContext) measureContext = document.createElement('canvas').getContext('2d');
+  measureContext.font =
+    '500 11.5px ' + (getComputedStyle(document.body).getPropertyValue('--font-body') || 'sans-serif');
+  w = measureContext.measureText(text).width;
+  textWidthCache.set(text, w);
   return w;
 }
 /* Whether a bar of this colour needs light or dark lettering, judged from the colour as it is actually painted (theme lift included). */
-const INK = new Map();
-let _ink = null;
-function inkFor(col) {
+const inkCache = new Map();
+let inkProbe = null;
+function textColorOn(color) {
   const cs = getComputedStyle(document.documentElement),
     lift = parseFloat(cs.getPropertyValue('--lift')) || 0,
-    key = col + '|' + lift;
-  let v = INK.get(key);
+    key = color + '|' + lift;
+  let v = inkCache.get(key);
   if (v) return v;
-  if (!_ink) {
-    _ink = document.createElement('span');
-    _ink.style.cssText = 'position:absolute;visibility:hidden';
-    document.body.appendChild(_ink);
+  if (!inkProbe) {
+    inkProbe = document.createElement('span');
+    inkProbe.style.cssText = 'position:absolute;visibility:hidden';
+    document.body.appendChild(inkProbe);
   }
-  _ink.style.color = '';
-  _ink.style.color = col;
-  const m = (getComputedStyle(_ink).color || '').match(/[\d.]+/g) || [0, 0, 0];
+  inkProbe.style.color = '';
+  inkProbe.style.color = color;
+  const m = (getComputedStyle(inkProbe).color || '').match(/[\d.]+/g) || [0, 0, 0];
   const ch = [0, 1, 2].map(i => {
     let c = (+m[i] || 0) / 255;
     c = c * (1 - lift / 100) + lift / 100;
@@ -39,33 +40,33 @@ function inkFor(col) {
   });
   const L = 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
   v = L < 0.4 ? '#fff' : '#14202a';
-  if (INK.size > 400) INK.clear();
-  INK.set(key, v);
+  if (inkCache.size > 400) inkCache.clear();
+  inkCache.set(key, v);
   return v;
 }
-function ganttItems() {
+function timelineItems() {
   const out = [];
   const fk = UI.tlFocusK,
     fid = UI.tlFocus;
-  S.nodes.forEach(n => {
+  state.nodes.forEach(n => {
     const f = fk === 'node' && n.id === fid;
     if (n.s != null && (f || (UI.showNodes && itemMatches(n)))) out.push({ k: 'node', it: n });
   });
-  S.events.forEach(e => {
+  state.events.forEach(e => {
     const f = fk === 'event' && e.id === fid;
     if (e.s != null && (f || (UI.showEvents && itemMatches(e)))) out.push({ k: 'event', it: e });
   });
   return out;
 }
 /* One bar or diamond with its name. The name sits inside the bar when it fits, otherwise just after it. a..b is the space it takes up. */
-function tlBox(x, X) {
-  const it = x.it,
-    x1 = X(it.s),
+function timelineBox(entry, xOf) {
+  const it = entry.it,
+    x1 = xOf(it.s),
     has2 = it.e != null && it.e > it.s,
-    x2 = has2 ? X(it.e) : x1,
-    nm = (x.k === 'node' && M.issueNodes && M.issueNodes.has(it.id) ? '\u26a0 ' : '') + (it.name || ''),
-    tw = textW(nm);
-  const o = { k: x.k, it: it, nm: nm, x1: x1, x2: x2, has2: has2, tw: tw, row: 0, dim: false };
+    x2 = has2 ? xOf(it.e) : x1,
+    nm = (entry.k === 'node' && index.issueNodes && index.issueNodes.has(it.id) ? '\u26a0 ' : '') + (it.name || ''),
+    tw = textWidth(nm);
+  const o = { k: entry.k, it: it, nm: nm, x1: x1, x2: x2, has2: has2, tw: tw, row: 0, dim: false };
   if (has2) {
     o.w = Math.max(3, x2 - x1);
     const f = Math.min(0.45 * o.w, 60) * 0.8;
@@ -82,21 +83,21 @@ function tlBox(x, X) {
   return o;
 }
 /* Shared rows: items are laid left to right and each takes the first row where it (and its name) does not touch the one before. */
-function packRows(list) {
+function packRows(boxes) {
   const ends = [];
-  list.forEach(o => {
+  boxes.forEach(o => {
     let r = 0;
-    while (r < ends.length && ends[r] + GAP > o.a) r++;
+    while (r < ends.length && ends[r] + TIMELINE_LABEL_GAP > o.a) r++;
     ends[r] = o.b;
     o.row = r;
   });
   return ends.length;
 }
 /* Everyone's closeness to the focused person, counted in connections. */
-function hopsFrom(id) {
+function connectionHopsFrom(id) {
   const adj = new Map();
-  S.edges.forEach(e => {
-    if (!M.nodes.has(e.a) || !M.nodes.has(e.b)) return;
+  state.edges.forEach(e => {
+    if (!index.nodes.has(e.a) || !index.nodes.has(e.b)) return;
     (adj.get(e.a) || adj.set(e.a, []).get(e.a)).push(e.b);
     (adj.get(e.b) || adj.set(e.b, []).get(e.b)).push(e.a);
   });
@@ -114,23 +115,23 @@ function hopsFrom(id) {
 }
 /* Focus: the person sits in the middle row. People and events that share their years go in the rows above and below, nearest first.
    Everything else fills the middle row beside them, then rows further out. Anything with no overlap and no close relation is faded. */
-function focusLayout(boxes, W) {
+function focusTimelineLayout(boxes, width) {
   const F = boxes.find(o => o.k === UI.tlFocusK && o.it.id === UI.tlFocus);
   if (!F) return null;
   const fs = F.it.s,
     fe = F.has2 ? F.it.e : F.it.s,
-    hops = F.k === 'node' ? hopsFrom(F.it.id) : null;
+    hops = F.k === 'node' ? connectionHopsFrom(F.it.id) : null;
   /* An event has no connections, so what it shares with others (a circle or a tag) stands in for closeness. */
   const shares = it =>
     (it.circles || []).some(c => (F.it.circles || []).includes(c)) ||
     (it.tags || []).some(t => (F.it.tags || []).includes(t));
-  const rest = boxes.filter(o => o !== F && o.b > -W && o.a < 2 * W);
+  const rest = boxes.filter(o => o !== F && o.b > -width && o.a < 2 * width);
   rest.forEach(o => {
     const s = o.it.s,
       e = o.has2 ? o.it.e : o.it.s;
     o.ov = s <= fe && e >= fs;
     o.hop = hops ? (o.k === 'node' ? (hops.has(o.it.id) ? hops.get(o.it.id) : 99) : 99) : shares(o.it) ? 1 : 99;
-    o.near = o.hop <= NEAR;
+    o.near = o.hop <= FOCUS_NEAR_HOPS;
     o.dim = !o.ov && !o.near;
     o.gap = o.ov ? 0 : Math.min(Math.abs(s - fe), Math.abs(e - fs));
     o.inLife = o.k === 'event' && o.it.s >= fs && o.it.s <= fe;
@@ -140,7 +141,7 @@ function focusLayout(boxes, W) {
   const occ = new Map();
   const fits = (r, o) => {
     const l = occ.get(r);
-    return !l || !l.some(p => o.a < p.b + GAP && o.b + GAP > p.a);
+    return !l || !l.some(p => o.a < p.b + TIMELINE_LABEL_GAP && o.b + TIMELINE_LABEL_GAP > p.a);
   };
   const put = (r, o) => {
     o.row = r;
@@ -180,29 +181,29 @@ function lineageOrder() {
       const id = st.pop();
       if (idx.has(id)) continue;
       idx.set(id, n++);
-      const k = M.kids.get(id) || [];
+      const k = index.kids.get(id) || [];
       for (let i = k.length - 1; i >= 0; i--) push(k[i]);
     }
   };
-  S.nodes
-    .filter(x => !M.par.has(x.id))
+  state.nodes
+    .filter(x => !index.par.has(x.id))
     .forEach(x => {
       push(x.id);
       run();
     });
-  S.nodes.forEach(x => {
+  state.nodes.forEach(x => {
     push(x.id);
     run();
   });
   return idx;
 }
-function buildRows() {
-  const items = ganttItems();
+function buildTimelineGroups() {
+  const items = timelineItems();
   const by = UI.group;
   let groups = [];
   if (by === 'none') groups = [{ key: 'all', name: '', items: items }];
   else if (by === 'lane') {
-    const names = S.lanes.slice();
+    const names = state.lanes.slice();
     items.forEach(x => {
       const l = x.it.lane || 'Unsorted';
       if (!names.includes(l)) names.push(l);
@@ -213,7 +214,7 @@ function buildRows() {
       items: items.filter(x => (x.it.lane || 'Unsorted') === nm),
     }));
   } else if (by === 'circle') {
-    groups = S.circles.map(c => ({
+    groups = state.circles.map(c => ({
       key: 'c:' + c.id,
       name: c.name,
       color: c.color,
@@ -222,8 +223,8 @@ function buildRows() {
     groups.push({ key: 'c:none', name: 'No circle', items: items.filter(x => !x.it.circles.length) });
   } else if (by === 'group') {
     const kids = new Map();
-    S.families.forEach(f => {
-      const pr = M.famParent.get(f.id) || '';
+    state.families.forEach(f => {
+      const pr = index.famParent.get(f.id) || '';
       (kids.get(pr) || kids.set(pr, []).get(pr)).push(f);
     });
     const order = [];
@@ -237,9 +238,13 @@ function buildRows() {
       key: 'f:' + f.id,
       name: f.name,
       color: f.color,
-      items: items.filter(x => x.k === 'node' && M.famOf.get(x.it.id) === f.id),
+      items: items.filter(x => x.k === 'node' && index.famOf.get(x.it.id) === f.id),
     }));
-    groups.push({ key: 'f:none', name: 'No group', items: items.filter(x => x.k !== 'node' || !M.famOf.has(x.it.id)) });
+    groups.push({
+      key: 'f:none',
+      name: 'No group',
+      items: items.filter(x => x.k !== 'node' || !index.famOf.has(x.it.id)),
+    });
   } else if (by === 'lineage') {
     const idx = lineageOrder();
     const ord = items.slice().sort((a, b) => {
@@ -252,32 +257,34 @@ function buildRows() {
   groups = groups.filter(g => g.items.length);
   return { groups: groups, total: items.length, items: items };
 }
-function niceStep(raw) {
+function niceAxisStep(raw) {
   const steps = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000];
   return steps.find(s => s >= raw) || 1000;
 }
-const tlLabel = t => (t < 0 ? -t + ' BCE' : t === 0 ? '1 CE' : t + ' CE');
-function tlNote(msg) {
-  UI.tlMsg = msg;
-  drawGantt();
-  clearTimeout(tlNote.t);
-  tlNote.t = setTimeout(() => {
+const axisYearLabel = t => (t < 0 ? -t + ' BCE' : t === 0 ? '1 CE' : t + ' CE');
+function showTimelineMessage(message) {
+  UI.tlMsg = message;
+  drawTimeline();
+  clearTimeout(showTimelineMessage.t);
+  showTimelineMessage.t = setTimeout(() => {
     UI.tlMsg = '';
-    if (UI.view === 'timeline') drawGantt();
+    if (UI.view === 'timeline') drawTimeline();
   }, 4500);
 }
-function tlFocusOn(id, kind) {
+function focusTimelineOn(id, kind) {
   kind = kind === 'event' ? 'event' : 'node';
-  const n = (kind === 'event' ? M.events : M.nodes).get(id);
+  const n = (kind === 'event' ? index.events : index.nodes).get(id);
   if (!n) return;
   if (UI.tlFocus === id) {
     UI.tlFocus = null;
-    drawGantt();
-    renderInsp();
+    drawTimeline();
+    renderInspector();
     return;
   }
   if (n.s == null) {
-    tlNote(n.name + ' has no start year, so there is nothing to centre the timeline on. Give them a date first.');
+    showTimelineMessage(
+      n.name + ' has no start year, so there is nothing to centre the timeline on. Give them a date first.'
+    );
     return;
   }
   const fs = n.s,
@@ -289,25 +296,25 @@ function tlFocusOn(id, kind) {
   UI.tlFocusK = kind;
   UI.tl = { t0: fs - pad, t1: fe + pad };
   UI.tlScroll = true;
-  drawGantt();
-  renderInsp();
+  drawTimeline();
+  renderInspector();
 }
 /* Connections drawn between bars: an arrow from parent to child, a red line between spouses, a faint dotted line for other links.
    By default only the selected person's connections (and the focused person's close ones) show. "All connections" shows every one. */
-function tlArrows(place, W, fo) {
+function timelineConnections(placed, width, focus) {
   const bm = new Map();
-  place.forEach(o => {
+  placed.forEach(o => {
     if (o.k === 'node') bm.set(o.it.id, o);
   });
   const sel = UI.kind === 'node' && UI.sel && bm.has(UI.sel) ? UI.sel : null,
-    F = fo && UI.tlFocusK === 'node' ? UI.tlFocus : null;
+    F = focus && UI.tlFocusK === 'node' ? UI.tlFocus : null;
   let out = '',
     n = 0;
   const L = o => (o.has2 ? o.x1 : o.x1 - 7),
     Rr = o => (o.has2 ? o.x2 : o.x1 + 7),
-    cy = o => o.y + RH / 2,
-    hh = o => (o.has2 ? BH / 2 : 7);
-  S.edges.forEach(e => {
+    cy = o => o.y + TIMELINE_ROW_HEIGHT / 2,
+    hh = o => (o.has2 ? TIMELINE_BAR_HEIGHT / 2 : 7);
+  state.edges.forEach(e => {
     const A = bm.get(e.a),
       B = bm.get(e.b);
     if (!A || !B || A === B) return;
@@ -316,8 +323,8 @@ function tlArrows(place, W, fo) {
       const near = F && !A.dim && !B.dim && (A.focus || B.focus || A.near || B.near);
       if (!hit && !near) return;
     }
-    if (Math.max(Rr(A), Rr(B)) < -20 || Math.min(L(A), L(B)) > W + 20) return;
-    const fs = UI.famFocus ? M.fam.get(UI.famFocus) || new Set() : null,
+    if (Math.max(Rr(A), Rr(B)) < -20 || Math.min(L(A), L(B)) > width + 20) return;
+    const fs = UI.famFocus ? index.fam.get(UI.famFocus) || new Set() : null,
       ty = e.type,
       ln = e.line && lineById(e.line) ? ' ln-' + e.line : '',
       dim = A.dim || B.dim || (fs && (!fs.has(A.it.id) || !fs.has(B.it.id))) ? ' dim' : '';
@@ -373,15 +380,16 @@ function tlArrows(place, W, fo) {
       : ty === 'spouse'
         ? 'edge spouse' + ln + dim
         : 'edge link' + ln + dim;
-    const bad = M.issueEdges && M.issueEdges.has(e.id);
+    const bad = index.issueEdges && index.issueEdges.has(e.id);
     let st = '';
     if (arrow && !ln) {
-      const o = S.lineStyles[ty === 'descendant' ? 'desc' : 'pc'];
-      if (!(o && hexOk(o.color))) st = ' style="stroke:var(--ink);opacity:.7"';
+      const o = state.lineStyles[ty === 'descendant' ? 'desc' : 'pc'];
+      if (!(o && isHexColor(o.color))) st = ' style="stroke:var(--ink);opacity:.7"';
     }
     if (ty === 'spouse' && !ln) {
-      const o = S.lineStyles.spouse;
-      st = ' style="stroke:' + (o && hexOk(o.color) ? o.color : '#d64545') + ';stroke-dasharray:none;stroke-width:2"';
+      const o = state.lineStyles.spouse;
+      st =
+        ' style="stroke:' + (o && isHexColor(o.color) ? o.color : '#d64545') + ';stroke-dasharray:none;stroke-width:2"';
     }
     if (bad) st = ' style="stroke:var(--warn);stroke-dasharray:4 3;stroke-width:2;opacity:1"';
     out += '<path class="' + cls + '"' + st + ' d="' + d + '"/>';
@@ -398,11 +406,11 @@ function tlArrows(place, W, fo) {
   });
   return out ? '<g class="tl-ar">' + out + '</g>' : '';
 }
-function drawGantt() {
+function drawTimeline() {
   const wrap = $('#gwrap');
   const W = Math.max(200, wrap.clientWidth || 700);
-  if (UI.tlFocus && !(UI.tlFocusK === 'event' ? M.events : M.nodes).has(UI.tlFocus)) UI.tlFocus = null;
-  const { groups, total, items } = buildRows();
+  if (UI.tlFocus && !(UI.tlFocusK === 'event' ? index.events : index.nodes).has(UI.tlFocus)) UI.tlFocus = null;
+  const { groups, total, items } = buildTimelineGroups();
   const t0 = UI.tl.t0,
     t1 = UI.tl.t1,
     span = t1 - t0;
@@ -414,16 +422,16 @@ function drawGantt() {
     hdrs = [],
     fo = null; /* place: boxes with .row and .y */
   if (UI.tlFocus) {
-    fo = focusLayout(
-      items.map(x => tlBox(x, X)),
+    fo = focusTimelineLayout(
+      items.map(x => timelineBox(x, X)),
       W
     );
     if (fo) {
-      const R = Math.max(-fo.lo, fo.hi, Math.ceil(vh / 2 / RH) + 1);
+      const R = Math.max(-fo.lo, fo.hi, Math.ceil(vh / 2 / TIMELINE_ROW_HEIGHT) + 1);
       fo.R = R;
       rowsN = 2 * R + 1;
       fo.boxes.forEach(o => {
-        o.y = (R + o.row) * RH;
+        o.y = (R + o.row) * TIMELINE_ROW_HEIGHT;
       });
       place = fo.boxes;
     }
@@ -433,11 +441,11 @@ function drawGantt() {
     groups.forEach(g => {
       const hd = UI.group !== 'none' && UI.group !== 'lineage';
       if (hd) {
-        hdrs.push({ g: g, y: r0 * RH });
+        hdrs.push({ g: g, y: r0 * TIMELINE_ROW_HEIGHT });
         r0++;
       }
       if (hd && UI.gc[g.key]) return;
-      let bs = g.items.map(x => tlBox(x, X)),
+      let bs = g.items.map(x => timelineBox(x, X)),
         n;
       if (UI.group === 'lineage') {
         n = bs.length;
@@ -450,15 +458,15 @@ function drawGantt() {
         n = packRows(bs);
       }
       bs.forEach(o => {
-        o.y = (r0 + o.row) * RH;
+        o.y = (r0 + o.row) * TIMELINE_ROW_HEIGHT;
         place.push(o);
       });
       r0 += n;
     });
     rowsN = Math.max(r0, 1);
   }
-  const Hh = rowsN * RH;
-  const step = niceStep(span / (W / 105));
+  const Hh = rowsN * TIMELINE_ROW_HEIGHT;
+  const step = niceAxisStep(span / (W / 105));
   let grid = '',
     axis = '';
   for (let t = Math.ceil(t0 / step) * step; t <= t1; t += step) {
@@ -472,7 +480,7 @@ function drawGantt() {
       '" y1="22" y2="34"/><text class="g-ax" x="' +
       (+x + 4) +
       '" y="18">' +
-      tlLabel(t) +
+      axisYearLabel(t) +
       '</text>';
   }
   let marks = '';
@@ -509,11 +517,11 @@ function drawGantt() {
       '" height="' +
       Hh +
       '"/><rect class="g-mid" x="0" y="' +
-      fo.R * RH +
+      fo.R * TIMELINE_ROW_HEIGHT +
       '" width="' +
       W +
       '" height="' +
-      RH +
+      TIMELINE_ROW_HEIGHT +
       '"/>';
   }
   hdrs.forEach(h => {
@@ -525,13 +533,15 @@ function drawGantt() {
       '" width="' +
       W +
       '" height="' +
-      RH +
+      TIMELINE_ROW_HEIGHT +
       '"/>' +
-      (h.g.color ? '<circle cx="14" cy="' + (h.y + RH / 2) + '" r="4" style="fill:' + esc(h.g.color) + '"/>' : '') +
+      (h.g.color
+        ? '<circle cx="14" cy="' + (h.y + TIMELINE_ROW_HEIGHT / 2) + '" r="4" style="fill:' + esc(h.g.color) + '"/>'
+        : '') +
       '<text class="g-gt" x="' +
       (h.g.color ? 24 : 10) +
       '" y="' +
-      (h.y + RH / 2 + 4) +
+      (h.y + TIMELINE_ROW_HEIGHT / 2 + 4) +
       '">' +
       (UI.gc[h.g.key] ? '▸ ' : '▾ ') +
       esc(h.g.name) +
@@ -540,18 +550,18 @@ function drawGantt() {
       '</tspan></text></g>';
   });
   const selId = UI.sel,
-    famSet = UI.famFocus ? M.fam.get(UI.famFocus) || new Set() : null;
+    famSet = UI.famFocus ? index.fam.get(UI.famFocus) || new Set() : null;
   place.forEach(o => {
     const it = o.it,
       y = o.y,
-      cy = y + RH / 2,
-      col = esc(colorOf(it));
+      cy = y + TIMELINE_ROW_HEIGHT / 2,
+      col = esc(itemColor(it));
     if (o.b < -20 || o.a > W + 20) return;
     const cls =
       (o.dim || (famSet && !famSet.has(it.id)) ? ' dim' : '') +
       (selId === it.id ? ' sel' : '') +
       (o.focus ? ' foc' : '') +
-      (o.k === 'node' && M.issueNodes.has(it.id) ? ' warn' : '');
+      (o.k === 'node' && index.issueNodes.has(it.id) ? ' warn' : '');
     const data = ' data-k="' + o.k + '" data-id="' + it.id + '"';
     if (!o.has2) {
       const est = it.sEst,
@@ -624,16 +634,16 @@ function drawGantt() {
       '" x="' +
       x1 +
       '" y="' +
-      (y + (RH - BH) / 2) +
+      (y + (TIMELINE_ROW_HEIGHT - TIMELINE_BAR_HEIGHT) / 2) +
       '" width="' +
       w +
       '" height="' +
-      BH +
+      TIMELINE_BAR_HEIGHT +
       '" rx="3"/>' +
       '<text class="g-nm ' +
       (o.inside ? 'in' : 'out') +
       '"' +
-      (o.inside ? ' style="fill:' + inkFor(colorOf(it)) + '"' : '') +
+      (o.inside ? ' style="fill:' + textColorOn(itemColor(it)) + '"' : '') +
       ' x="' +
       tx +
       '" y="' +
@@ -645,7 +655,7 @@ function drawGantt() {
   const chart = $('#gchart');
   chart.setAttribute('viewBox', '0 0 ' + W + ' ' + Hh);
   chart.setAttribute('height', Hh);
-  chart.innerHTML = '<defs>' + defs + '</defs>' + bands + grid + marks + tlArrows(place, W, fo) + shapes;
+  chart.innerHTML = '<defs>' + defs + '</defs>' + bands + grid + marks + timelineConnections(place, W, fo) + shapes;
   const lk = $('#btnLinks');
   if (lk) {
     lk.classList.toggle('on', UI.tlLinks);
@@ -657,10 +667,10 @@ function drawGantt() {
   $('#ghead').style.paddingRight = Math.max(0, body.offsetWidth - body.clientWidth) + 'px';
   if (fo && UI.tlScroll) {
     UI.tlScroll = false;
-    body.scrollTop = Math.max(0, fo.R * RH + RH / 2 - vh / 2);
+    body.scrollTop = Math.max(0, fo.R * TIMELINE_ROW_HEIGHT + TIMELINE_ROW_HEIGHT / 2 - vh / 2);
   }
   const bn = $('#tlBanner'),
-    F = UI.tlFocus && (UI.tlFocusK === 'event' ? M.events : M.nodes).get(UI.tlFocus);
+    F = UI.tlFocus && (UI.tlFocusK === 'event' ? index.events : index.nodes).get(UI.tlFocus);
   bn.removeAttribute('data-act');
   bn.removeAttribute('title');
   bn.classList.remove('min');
@@ -681,16 +691,16 @@ function drawGantt() {
       : '<button class="bn-tg" data-act="tl-bn" aria-expanded="true" aria-label="Shrink this message to one line"><span class="chev" aria-hidden="true">▴</span></button>Centred on <b>' +
         esc(F.name) +
         '</b> <span class="sub">' +
-        esc(spanText(F)) +
+        esc(dateSpanText(F)) +
         '</span><span class="sub">Faded: no shared years and not closely related</span><button class="btn sm" data-act="tl-unfocus">Show everyone</button>';
-  } else if (UI.famFocus && M.famById.has(UI.famFocus)) {
-    const gf = M.famById.get(UI.famFocus);
+  } else if (UI.famFocus && index.famById.has(UI.famFocus)) {
+    const gf = index.famById.get(UI.famFocus);
     bn.hidden = false;
     bn.innerHTML =
       'Highlighting <b>' +
       esc(gf.name) +
       '</b> <span class="sub">' +
-      (M.fam.get(gf.id) || new Set()).size +
+      (index.fam.get(gf.id) || new Set()).size +
       ' people. Everyone else is faded.</span><button class="btn sm" data-act="fam-focus" data-id="' +
       gf.id +
       '">Show everyone</button>';
@@ -707,13 +717,18 @@ function drawGantt() {
     d.style.position = 'absolute';
     d.style.inset = '0';
   }
-  const dated = S.nodes.filter(n => n.s != null).length;
+  const dated = state.nodes.filter(n => n.s != null).length;
   $('#gcount').textContent =
-    dated + ' of ' + S.nodes.length + ' people and ' + S.events.filter(e => e.s != null).length + ' events have dates';
+    dated +
+    ' of ' +
+    state.nodes.length +
+    ' people and ' +
+    state.events.filter(e => e.s != null).length +
+    ' events have dates';
 }
-const tlBounds = () => {
+const datedYearRange = () => {
   const ps = [];
-  S.nodes.concat(S.events).forEach(i => {
+  state.nodes.concat(state.events).forEach(i => {
     if (i.s != null) {
       ps.push(i.s);
       if (i.e != null) ps.push(i.e);
@@ -721,29 +736,29 @@ const tlBounds = () => {
   });
   return ps.length ? [Math.min.apply(null, ps), Math.max.apply(null, ps)] : [-4026, TODAY];
 };
-function fitData() {
-  const b = tlBounds();
+function fitTimelineToData() {
+  const b = datedYearRange();
   const pad = Math.max(20, (b[1] - b[0]) * 0.04);
   UI.tl = { t0: b[0] - pad, t1: b[1] + pad + (b[1] - b[0]) * 0.02 };
 }
-function zoomTl(f, cxp) {
+function zoomTimeline(factor, centerPx) {
   const W = $('#gwrap').clientWidth || 700,
     t = UI.tl,
     span = t.t1 - t.t0;
-  const c = cxp == null ? W / 2 : cxp;
+  const c = centerPx == null ? W / 2 : centerPx;
   const pivot = t.t0 + (c / W) * span;
-  const ns = clamp(span / f, 15, 6800);
+  const ns = clamp(span / factor, 15, 6800);
   let a = pivot - (c / W) * ns;
   a = clamp(a, -4600, 2200 - ns);
   UI.tl = { t0: a, t1: a + ns };
-  drawGantt();
+  drawTimeline();
 }
-function panTl(dt) {
+function panTimeline(years) {
   const t = UI.tl,
     span = t.t1 - t.t0;
-  let a = clamp(t.t0 + dt, -4600, 2200 - span);
+  let a = clamp(t.t0 + years, -4600, 2200 - span);
   UI.tl = { t0: a, t1: a + span };
-  drawGantt();
+  drawTimeline();
 }
 (function () {
   const wrap = $('#gwrap');
@@ -768,7 +783,7 @@ function panTl(dt) {
       const p = Array.from(ptrs.values());
       const d = Math.abs(p[0].x - p[1].x) || 1;
       const r = wrap.getBoundingClientRect();
-      zoomTl(d / pinch.d, (p[0].x + p[1].x) / 2 - r.left);
+      zoomTimeline(d / pinch.d, (p[0].x + p[1].x) / 2 - r.left);
       pinch.d = d;
       return;
     }
@@ -783,11 +798,11 @@ function panTl(dt) {
           span = UI.tl.t1 - UI.tl.t0;
         let a = clamp(st.t0 - (dx / W) * span, -4600, 2200 - span);
         UI.tl = { t0: a, t1: a + span };
-        drawGantt();
+        drawTimeline();
       }
       return;
     }
-    tipFor(e);
+    showTooltipFor(e);
   });
   const end = e => {
     if (!ptrs.has(e.pointerId)) return;
@@ -798,10 +813,10 @@ function panTl(dt) {
       const gh = st.target.closest && st.target.closest('[data-gkey]');
       if (gh) {
         UI.gc[gh.dataset.gkey] = !UI.gc[gh.dataset.gkey];
-        drawGantt();
+        drawTimeline();
       } else {
         const el = st.target.closest && st.target.closest('[data-id]');
-        if (el) select(el.dataset.k, el.dataset.id);
+        if (el) selectItem(el.dataset.k, el.dataset.id);
       }
     }
     if (ptrs.size === 0) st = null;
@@ -821,7 +836,7 @@ function panTl(dt) {
     const r = wrap.getBoundingClientRect();
     const f = e.scale / gk;
     gk = e.scale;
-    if (isFinite(f) && f > 0) zoomTl(f, e.clientX - r.left);
+    if (isFinite(f) && f > 0) zoomTimeline(f, e.clientX - r.left);
   });
   wrap.addEventListener('gestureend', e => {
     e.preventDefault();
@@ -832,24 +847,24 @@ function panTl(dt) {
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
         const r = wrap.getBoundingClientRect();
-        zoomTl(Math.exp(-clamp(e.deltaY, -40, 40) * 0.012), e.clientX - r.left);
+        zoomTimeline(Math.exp(-clamp(e.deltaY, -40, 40) * 0.012), e.clientX - r.left);
       } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
         e.preventDefault();
         const W = wrap.clientWidth || 700;
-        panTl(((e.deltaX || e.deltaY) / W) * (UI.tl.t1 - UI.tl.t0));
+        panTimeline(((e.deltaX || e.deltaY) / W) * (UI.tl.t1 - UI.tl.t0));
       }
     },
     { passive: false }
   );
 })();
-function tipFor(e) {
+function showTooltipFor(e) {
   const el = e.target.closest && e.target.closest('[data-id]');
   const tip = $('#tip');
   if (!el || !el.dataset.k) {
     tip.hidden = true;
     return;
   }
-  const it = (el.dataset.k === 'event' ? M.events : M.nodes).get(el.dataset.id);
+  const it = (el.dataset.k === 'event' ? index.events : index.nodes).get(el.dataset.id);
   if (!it) {
     tip.hidden = true;
     return;
@@ -858,8 +873,8 @@ function tipFor(e) {
     '<b>' +
     esc(it.name) +
     '</b><small>' +
-    esc(spanText(it)) +
-    (durText(it) ? ' · ' + durText(it) : '') +
+    esc(dateSpanText(it)) +
+    (durationText(it) ? ' · ' + durationText(it) : '') +
     '</small>' +
     (it.lane ? '<small>' + esc(it.lane) + '</small>' : '');
   tip.hidden = false;

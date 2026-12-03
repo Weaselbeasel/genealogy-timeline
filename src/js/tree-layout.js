@@ -1,6 +1,6 @@
 /* ---------- Tree layout ---------- */
 /* Row density: comfortable is the original look. Compact and dense shrink the rows, text and gaps so large trees fit. */
-const DENS = {
+const DENSITIES = {
   comfortable: {
     H: 34,
     ROW: 42,
@@ -50,72 +50,72 @@ const DENS = {
     sub: false,
   },
 };
-let DS = DENS.comfortable,
+let density = DENSITIES.comfortable,
   H = 34,
   ROW = 42,
   GAPX = 38;
-const TG = () => DS.tr * 2 + 4;
-function setDensity(k) {
-  DS = DENS[k] || DENS.comfortable;
-  H = DS.H;
-  ROW = DS.ROW;
-  GAPX = DS.GAPX;
+const toggleGap = () => density.tr * 2 + 4;
+function setDensity(densityName) {
+  density = DENSITIES[densityName] || DENSITIES.comfortable;
+  H = density.H;
+  ROW = density.ROW;
+  GAPX = density.GAPX;
   const s = $('#treeSvg');
-  s.style.setProperty('--nfs', DS.fs + 'px');
-  s.style.setProperty('--tfs', DS.tfs + 'px');
+  s.style.setProperty('--nfs', density.fs + 'px');
+  s.style.setProperty('--tfs', density.tfs + 'px');
 }
-const nodeW = n => {
-  const a = Math.min(dispName(n).length, 30) * DS.chw + DS.tx + 13;
-  const b = DS.sub && n.s != null ? spanText(n).length * 5.8 + 30 : 0;
-  return Math.round(Math.max(DS.minW, a, b));
+const nodeWidth = person => {
+  const a = Math.min(displayName(person).length, 30) * density.chw + density.tx + 13;
+  const b = density.sub && person.s != null ? dateSpanText(person).length * 5.8 + 30 : 0;
+  return Math.round(Math.max(density.minW, a, b));
 };
-const trunc = (t, n) => (t.length > n ? t.slice(0, n - 1) + '…' : t);
-let L = null,
-  FC = new Map(),
-  FK = null;
-const famById = id => M && M.famById && M.famById.get(id);
+const truncate = (text, maxLength) => (text.length > maxLength ? text.slice(0, maxLength - 1) + '…' : text);
+let lastLayout = null,
+  foldedGroupOf = new Map(),
+  focusedGroupKeep = null;
+const groupById = id => index && index.famById && index.famById.get(id);
 /* Starting people of collapsed families fold into one bubble carrying the family's name. */
-function famCollapseMap() {
+function foldedGroupMap() {
   const m = new Map();
-  S.families
+  state.families
     .slice()
-    .sort((a, b) => M.famDepth.get(a.id) - M.famDepth.get(b.id))
+    .sort((a, b) => index.famDepth.get(a.id) - index.famDepth.get(b.id))
     .forEach(f => {
-      if (S.famCollapsed.includes(f.id) || (UI.famLevel && M.famDepth.get(f.id) === UI.famLevel))
+      if (state.famCollapsed.includes(f.id) || (UI.famLevel && index.famDepth.get(f.id) === UI.famLevel))
         f.origins.forEach(o => {
-          if (M.nodes.has(o) && !m.has(o)) m.set(o, f.id);
+          if (index.nodes.has(o) && !m.has(o)) m.set(o, f.id);
         });
     });
   return m;
 }
-function famKeep() {
-  const f = UI.famFocus && M.fam.get(UI.famFocus);
+function focusedGroupMembers() {
+  const f = UI.famFocus && index.fam.get(UI.famFocus);
   if (!f) return null;
   const k = new Set(f);
   f.forEach(id => {
-    (M.kids.get(id) || []).forEach(c => {
-      const t = M.treeType.get(c);
+    (index.kids.get(id) || []).forEach(c => {
+      const t = index.treeType.get(c);
       if (t === 'spouse' || t === 'link') k.add(c);
     });
   });
   return k;
 }
-const dispName = n => {
-  const fid = FC.get(n.id);
-  if (fid && M.fam.has(fid)) {
-    const f = famById(fid);
-    return f.name + ' \u00b7 ' + M.fam.get(fid).size;
+const displayName = person => {
+  const fid = foldedGroupOf.get(person.id);
+  if (fid && index.fam.has(fid)) {
+    const f = groupById(fid);
+    return f.name + ' \u00b7 ' + index.fam.get(fid).size;
   }
-  return n.name || '';
+  return person.name || '';
 };
-const colDelta = id => {
-  const ty = M.treeType.get(id);
+const columnStep = id => {
+  const ty = index.treeType.get(id);
   return ty === 'child' || ty === 'legal' || ty === 'descendant' || ty === 'census' ? 1 : ty === 'reverse' ? -1 : 0;
 };
-function layout() {
-  FC = famCollapseMap();
-  FK = famKeep();
-  const forced = forceOpen();
+function layoutTree() {
+  foldedGroupOf = foldedGroupMap();
+  focusedGroupKeep = focusedGroupMembers();
+  const forced = idsOpenedByFilters();
   const gen = UI.cols === 'gen';
   const pos = new Map(),
     vis = [];
@@ -123,26 +123,41 @@ function layout() {
   /* Pass 1: decide each visible node's column and how its children group. In generation mode a married-in person's own
      family (rev) sits one column to the left, spouses and links (same) share the column, children (cen) go one right. */
   function build(n, col) {
-    const all = (M.kids.get(n.id) || []).filter(k => !FK || FK.has(k));
-    if (gen && hasGen(n)) col = n.gen;
-    const o = { n: n, d: col, w: nodeW(n), y: 0, x: 0, has: all.length > 0, col: false, rev: [], cen: [], same: [] };
+    const all = (index.kids.get(n.id) || []).filter(k => !focusedGroupKeep || focusedGroupKeep.has(k));
+    if (gen && hasGenerationOverride(n)) col = n.gen;
+    const o = {
+      n: n,
+      d: col,
+      w: nodeWidth(n),
+      y: 0,
+      x: 0,
+      has: all.length > 0,
+      col: false,
+      rev: [],
+      cen: [],
+      same: [],
+    };
     pos.set(n.id, o);
     vis.push(o);
-    if (!o.has || (((!FK && COL.has(n.id)) || FC.has(n.id)) && !forced.has(n.id))) {
+    if (!o.has || (((!focusedGroupKeep && collapsedIds.has(n.id)) || foldedGroupOf.has(n.id)) && !forced.has(n.id))) {
       o.col = o.has;
       return o;
     }
     all.forEach(k => {
-      const kn = M.nodes.get(k);
-      if (gen && M.treeType.get(k) === 'reverse') o.rev.push(build(kn, col - 1));
-      else if (gen && colDelta(k) === 0) o.same.push(build(kn, col));
-      else o.cen.push(build(kn, gen ? col + colDelta(k) : col + 1));
+      const kn = index.nodes.get(k);
+      if (gen && index.treeType.get(k) === 'reverse') o.rev.push(build(kn, col - 1));
+      else if (gen && columnStep(k) === 0) o.same.push(build(kn, col));
+      else o.cen.push(build(kn, gen ? col + columnStep(k) : col + 1));
     });
     return o;
   }
-  const tops = (FK ? S.nodes.filter(n => FK.has(n.id) && !(M.par.has(n.id) && FK.has(M.par.get(n.id)))) : roots()).map(
-    r => build(r, FK && gen ? genOf(r.id) : 0)
-  );
+  const tops = (
+    focusedGroupKeep
+      ? state.nodes.filter(
+          n => focusedGroupKeep.has(n.id) && !(index.par.has(n.id) && focusedGroupKeep.has(index.par.get(n.id)))
+        )
+      : rootPeople()
+  ).map(r => build(r, focusedGroupKeep && gen ? generationOf(r.id) : 0));
   if (UI.pack) {
     /* Pass 2 (packed): every branch keeps, per column, the highest and lowest row it uses. A branch slides up until it
        only just clears the branches before it in the columns they share, so a thin early branch can sit in the empty
@@ -255,7 +270,7 @@ function layout() {
   });
   const widths = [];
   vis.forEach(o => {
-    widths[o.d] = Math.max(widths[o.d] || 0, o.w + (o.has ? TG() + 26 : 0));
+    widths[o.d] = Math.max(widths[o.d] || 0, o.w + (o.has ? toggleGap() + 26 : 0));
   });
   for (let i = 0; i < widths.length; i++) if (widths[i] == null) widths[i] = 0;
   const xs = [0];
@@ -280,63 +295,63 @@ function layout() {
   const W = widths.length ? xs[xs.length - 1] + widths[widths.length - 1] : 0;
   return { pos: pos, vis: vis, W: W, H: y, xs: xs, minC: minC, widths: widths, h: H };
 }
-function visAnc(id) {
+function visibleAncestor(id) {
   let c = id,
     g = 0;
-  while (c && !L.pos.has(c) && g++ < 200) c = M.par.get(c);
+  while (c && !lastLayout.pos.has(c) && g++ < 200) c = index.par.get(c);
   return c;
 }
-function treePath(a, b) {
-  const x1 = a.x + a.w + TG(),
-    y1 = a.y,
-    x2 = b.x,
-    y2 = b.y,
+function forwardEdgePath(from, to) {
+  const x1 = from.x + from.w + toggleGap(),
+    y1 = from.y,
+    x2 = to.x,
+    y2 = to.y,
     m = x1 + (x2 - x1) * 0.5;
   return 'M' + x1 + ' ' + y1 + 'C' + m + ' ' + y1 + ' ' + m + ' ' + y2 + ' ' + x2 + ' ' + y2;
 }
 /* Same column (a spouse beside their partner): drop down a gutter just left of the column and step in. */
-function samePath(a, b) {
-  const gx = a.x - Math.max(6, GAPX * 0.4);
-  return 'M' + a.x + ' ' + a.y + 'H' + gx + 'V' + b.y + 'H' + b.x;
+function sameColumnEdgePath(from, to) {
+  const gx = from.x - Math.max(6, GAPX * 0.4);
+  return 'M' + from.x + ' ' + from.y + 'H' + gx + 'V' + to.y + 'H' + to.x;
 }
-function crossPath(a, b) {
-  const ay = a.y,
-    by = b.y;
-  if (a.x + a.w < b.x - 10) {
-    const x1 = a.x + a.w + (a.has && !a.col ? TG() : 0),
-      x2 = b.x,
+function crossEdgePath(from, to) {
+  const ay = from.y,
+    by = to.y;
+  if (from.x + from.w < to.x - 10) {
+    const x1 = from.x + from.w + (from.has && !from.col ? toggleGap() : 0),
+      x2 = to.x,
       dx = (x2 - x1) / 2;
     return 'M' + x1 + ' ' + ay + 'C' + (x1 + dx) + ' ' + ay + ' ' + (x2 - dx) + ' ' + by + ' ' + x2 + ' ' + by;
   }
-  if (b.x + b.w < a.x - 10) {
-    const x1 = a.x,
-      x2 = b.x + b.w + (b.has && !b.col ? TG() : 0),
+  if (to.x + to.w < from.x - 10) {
+    const x1 = from.x,
+      x2 = to.x + to.w + (to.has && !to.col ? toggleGap() : 0),
       dx = (x1 - x2) / 2;
     return 'M' + x1 + ' ' + ay + 'C' + (x1 - dx) + ' ' + ay + ' ' + (x2 + dx) + ' ' + by + ' ' + x2 + ' ' + by;
   }
-  const x1 = a.x + a.w,
-    x2 = b.x + b.w,
+  const x1 = from.x + from.w,
+    x2 = to.x + to.w,
     bx = Math.max(x1, x2) + 70;
   return 'M' + x1 + ' ' + ay + 'C' + bx + ' ' + ay + ' ' + bx + ' ' + by + ' ' + x2 + ' ' + by;
 }
 function drawTree() {
   reindex();
-  dcMemo.clear();
-  L = layout();
+  descendantCountCache.clear();
+  lastLayout = layoutTree();
   const selPath = new Set();
   if (UI.kind === 'node' && UI.sel) {
     selPath.add(UI.sel);
     ancestors(UI.sel).forEach(a => selPath.add(a));
   }
-  const f = filtersOn();
+  const f = filtersActive();
   let eh = '';
-  S.edges.forEach(e => {
-    if (!M.treeEdge.has(e.id)) return;
-    const pf = M.par.get(e.b) === e.a,
-      a = L.pos.get(pf ? e.a : e.b),
-      b = L.pos.get(pf ? e.b : e.a);
+  state.edges.forEach(e => {
+    if (!index.treeEdge.has(e.id)) return;
+    const pf = index.par.get(e.b) === e.a,
+      a = lastLayout.pos.get(pf ? e.a : e.b),
+      b = lastLayout.pos.get(pf ? e.b : e.a);
     if (!a || !b || a.col) return;
-    const ty = M.treeType.get(pf ? e.b : e.a);
+    const ty = index.treeType.get(pf ? e.b : e.a);
     const cls = ['edge'];
     if (ty === 'child' || ty === 'legal') cls.push('pc');
     if (ty === 'spouse') cls.push('spouse');
@@ -350,39 +365,39 @@ function drawTree() {
       '<path class="' +
       cls.join(' ') +
       '" d="' +
-      (b.d > a.d ? treePath(a, b) : b.d < a.d ? crossPath(a, b) : samePath(a, b)) +
+      (b.d > a.d ? forwardEdgePath(a, b) : b.d < a.d ? crossEdgePath(a, b) : sameColumnEdgePath(a, b)) +
       '"/>';
   });
-  S.edges.forEach(e => {
-    if (M.treeEdge.has(e.id) || !M.nodes.has(e.a) || !M.nodes.has(e.b)) return;
-    const ia = visAnc(e.a),
-      ib = visAnc(e.b);
+  state.edges.forEach(e => {
+    if (index.treeEdge.has(e.id) || !index.nodes.has(e.a) || !index.nodes.has(e.b)) return;
+    const ia = visibleAncestor(e.a),
+      ib = visibleAncestor(e.b);
     if (!ia || !ib || ia === ib) return;
-    const a = L.pos.get(ia),
-      b = L.pos.get(ib);
+    const a = lastLayout.pos.get(ia),
+      b = lastLayout.pos.get(ib);
     const cls = ['edge', 'x', e.type === 'child' ? 'pc' : e.type === 'descendant' ? 'desc' : e.type];
     if (e.line && lineById(e.line)) cls.push('ln-' + e.line);
-    eh += '<path class="' + cls.join(' ') + '" d="' + crossPath(a, b) + '"/>';
+    eh += '<path class="' + cls.join(' ') + '" d="' + crossEdgePath(a, b) + '"/>';
   });
-  M.cens.forEach(c => {
-    const a = L.pos.get(c[0]),
-      b = L.pos.get(c[1]);
+  index.cens.forEach(c => {
+    const a = lastLayout.pos.get(c[0]),
+      b = lastLayout.pos.get(c[1]);
     if (!a || !b || a.col) return;
     eh +=
       '<path class="edge link census" d="' +
-      (b.d > a.d ? treePath(a, b) : b.d < a.d ? crossPath(a, b) : samePath(a, b)) +
+      (b.d > a.d ? forwardEdgePath(a, b) : b.d < a.d ? crossEdgePath(a, b) : sameColumnEdgePath(a, b)) +
       '"/>';
   });
   $('#gEdges').innerHTML = eh;
   let nh = '';
-  L.vis.forEach(o => {
+  lastLayout.vis.forEach(o => {
     const n = o.n,
       dated = n.s != null,
       hit = f && itemMatches(n);
     const cls = ['nd', 'k-' + n.kind];
     if (n.genEst) cls.push('gest');
-    if (FC.has(n.id)) cls.push('fb');
-    if (FK && !(M.fam.get(UI.famFocus) || new Set()).has(n.id)) cls.push('dim');
+    if (foldedGroupOf.has(n.id)) cls.push('fb');
+    if (focusedGroupKeep && !(index.fam.get(UI.famFocus) || new Set()).has(n.id)) cls.push('dim');
     if (dated) cls.push('dated');
     if (UI.kind === 'node' && UI.sel === n.id) cls.push('sel');
     if (f && !hit) cls.push('dim');
@@ -398,13 +413,13 @@ function drawTree() {
       (o.y - H / 2) +
       ')"><title>' +
       esc(
-        dispName(n) +
-          (dated ? ' (' + spanText(n) + ')' : '') +
-          (M.famOf.has(n.id) && !FC.has(n.id) ? ' \u00b7 ' + famById(M.famOf.get(n.id)).name : '')
+        displayName(n) +
+          (dated ? ' (' + dateSpanText(n) + ')' : '') +
+          (index.famOf.has(n.id) && !foldedGroupOf.has(n.id) ? ' \u00b7 ' + groupById(index.famOf.get(n.id)).name : '')
       ) +
       '</title>';
-    const ftid = FC.get(n.id) || M.famOf.get(n.id),
-      ft = ftid && UI.famTint ? famById(ftid) : null;
+    const ftid = foldedGroupOf.get(n.id) || index.famOf.get(n.id),
+      ft = ftid && UI.famTint ? groupById(ftid) : null;
     const cst =
       n.color && /^#[0-9a-f]{3,8}$/i.test(n.color)
         ? ' style="stroke:color-mix(in srgb,' + n.color + ' var(--lift-inv),#fff var(--lift));stroke-width:2.2"'
@@ -421,39 +436,39 @@ function drawTree() {
         '" style="fill:' +
         esc(ft.color) +
         ';opacity:' +
-        (FC.has(n.id) ? 0.4 : 0.2) +
+        (foldedGroupOf.has(n.id) ? 0.4 : 0.2) +
         '"/>';
     const ins = H > 28 ? 3 : 2;
-    if (M.issueNodes.has(n.id)) g += '<text class="wb" x="' + (o.w - 4) + '" y="3">\u26a0</text>';
-    const cs = n.circles.filter(c => M.circles.has(c)).slice(0, 3);
+    if (index.issueNodes.has(n.id)) g += '<text class="wb" x="' + (o.w - 4) + '" y="3">\u26a0</text>';
+    const cs = n.circles.filter(c => index.circles.has(c)).slice(0, 3);
     cs.forEach((c, i) => {
       g +=
         '<circle cx="' +
-        DS.dx +
+        density.dx +
         '" cy="' +
-        (H / 2 + (i - (cs.length - 1) / 2) * DS.ds) +
+        (H / 2 + (i - (cs.length - 1) / 2) * density.ds) +
         '" r="' +
-        DS.dr +
+        density.dr +
         '" fill="' +
-        esc(M.circles.get(c).color) +
+        esc(index.circles.get(c).color) +
         '"/>';
     });
-    const two = dated && DS.sub;
+    const two = dated && density.sub;
     g +=
       '<text x="' +
-      DS.tx +
+      density.tx +
       '" y="' +
-      (two ? 14 : H / 2 + DS.fs * 0.34) +
+      (two ? 14 : H / 2 + density.fs * 0.34) +
       '">' +
-      esc(trunc(dispName(n), 30)) +
+      esc(truncate(displayName(n), 30)) +
       '</text>';
-    if (two) g += '<text class="sub" x="' + DS.tx + '" y="26">' + esc(spanText(n)) + '</text>';
+    if (two) g += '<text class="sub" x="' + density.tx + '" y="26">' + esc(dateSpanText(n)) + '</text>';
     g += '</g>';
     if (o.has) {
       if (o.col) {
-        const t = '+' + descCount(n.id),
-          w = 12 + t.length * DS.tfs * 0.62,
-          bh = DS.bh;
+        const t = '+' + descendantCount(n.id),
+          w = 12 + t.length * density.tfs * 0.62,
+          bh = density.bh;
         g +=
           '<g class="tg" data-tg="' +
           n.id +
@@ -470,7 +485,7 @@ function drawTree() {
           '"/><text x="' +
           w / 2 +
           '" y="' +
-          (bh / 2 + DS.tfs * 0.35) +
+          (bh / 2 + density.tfs * 0.35) +
           '">' +
           t +
           '</text></g>';
@@ -479,27 +494,27 @@ function drawTree() {
           '<g class="tg" data-tg="' +
           n.id +
           '" transform="translate(' +
-          (o.x + o.w + 4 + DS.tr) +
+          (o.x + o.w + 4 + density.tr) +
           ' ' +
           o.y +
           ')"><circle r="' +
-          DS.tr +
+          density.tr +
           '"/><text y="' +
-          DS.tfs * 0.35 +
+          density.tfs * 0.35 +
           '">−</text></g>';
     }
     nh += g;
   });
-  if (UI.cols === 'gen' && L.xs) {
-    L.xs.forEach((x, i) => {
-      if (L.widths[i])
-        nh += '<text class="colh" x="' + x + '" y="' + -(H / 2 + 9) + '">GEN ' + (i + L.minC) + '</text>';
+  if (UI.cols === 'gen' && lastLayout.xs) {
+    lastLayout.xs.forEach((x, i) => {
+      if (lastLayout.widths[i])
+        nh += '<text class="colh" x="' + x + '" y="' + -(H / 2 + 9) + '">GEN ' + (i + lastLayout.minC) + '</text>';
     });
   }
   $('#gNodes').innerHTML = nh;
-  $('#tEmpty').hidden = S.nodes.length > 0;
+  $('#tEmpty').hidden = state.nodes.length > 0;
   const bn = $('#famBanner');
-  const ff = UI.famFocus && famById(UI.famFocus);
+  const ff = UI.famFocus && groupById(UI.famFocus);
   if (ff) {
     bn.hidden = false;
     bn.innerHTML =
@@ -509,54 +524,54 @@ function drawTree() {
       ff.id +
       '">Show everyone</button>';
   } else bn.hidden = true;
-  renderFams();
-  applyTree();
+  renderGroupsSection();
+  applyTreeTransform();
 }
-function applyTree() {
+function applyTreeTransform() {
   const t = UI.tree;
   if (!isFinite(t.x) || !isFinite(t.y) || !isFinite(t.k) || !(t.k > 0)) {
     UI.tree = { x: 24, y: 24, k: 0.85 };
-  } else if (L) {
-    const b = treeBox(),
+  } else if (lastLayout) {
+    const b = treeViewportSize(),
       m = 90;
-    t.x = Math.max(m - L.W * t.k, Math.min(t.x, b.w - m));
-    t.y = Math.max(m - (L.H + 30) * t.k, Math.min(t.y, b.h - m));
+    t.x = Math.max(m - lastLayout.W * t.k, Math.min(t.x, b.w - m));
+    t.y = Math.max(m - (lastLayout.H + 30) * t.k, Math.min(t.y, b.h - m));
   }
   $('#vp').setAttribute('transform', 'translate(' + t.x + ' ' + t.y + ') scale(' + t.k + ')');
 }
-const treeBox = () => {
+const treeViewportSize = () => {
   const s = $('#treeSvg');
   return { w: s.clientWidth || 900, h: s.clientHeight || 600 };
 };
 function fitTree() {
-  if (!L) return;
-  const b = treeBox();
-  const k = clamp(Math.min(b.w / (L.W + 60), b.h / (L.H + 40), 1), 0.06, 1);
-  UI.tree = { k: k, x: (b.w - L.W * k) / 2, y: (b.h - L.H * k) / 2 + 0 };
-  applyTree();
+  if (!lastLayout) return;
+  const b = treeViewportSize();
+  const k = clamp(Math.min(b.w / (lastLayout.W + 60), b.h / (lastLayout.H + 40), 1), 0.06, 1);
+  UI.tree = { k: k, x: (b.w - lastLayout.W * k) / 2, y: (b.h - lastLayout.H * k) / 2 + 0 };
+  applyTreeTransform();
 }
-function centerOn(id, minK) {
-  const o = L && L.pos.get(id);
+function centerTreeOn(id, minK) {
+  const o = lastLayout && lastLayout.pos.get(id);
   if (!o) return;
-  const b = treeBox();
+  const b = treeViewportSize();
   const k = Math.max(UI.tree.k, minK || 0);
   UI.tree = { k: k, x: b.w / 2 - (o.x + o.w / 2) * k, y: b.h / 2 - o.y * k };
-  applyTree();
+  applyTreeTransform();
 }
 /* Switching a group's fold or show-only off keeps the view where the group's first starting person is, not zoomed out to everyone. */
-function centerOnGroup(fid) {
-  const f = fid && famById(fid),
-    o = f && f.origins.find(q => L && L.pos.has(q));
+function centerOnGroup(groupId) {
+  const f = groupId && groupById(groupId),
+    o = f && f.origins.find(q => lastLayout && lastLayout.pos.has(q));
   if (o) {
-    centerOn(o, 0.8);
+    centerTreeOn(o, 0.8);
     return true;
   }
   return false;
 }
 /* Highlighting a group brings the group's people on screen: zoom and move so the box around everyone currently showing fits the window.
    Highlighting already opens the folded branches that hold group members, so they are on the tree by now. Returns how many people it fitted. */
-function fitGroup(fid) {
-  const set = L && M.fam.get(fid);
+function fitGroup(groupId) {
+  const set = lastLayout && index.fam.get(groupId);
   if (!set) return 0;
   let x0 = 1e9,
     y0 = 1e9,
@@ -564,39 +579,39 @@ function fitGroup(fid) {
     y1 = -1e9,
     n = 0;
   set.forEach(id => {
-    const o = L.pos.get(id);
+    const o = lastLayout.pos.get(id);
     if (!o) return;
     n++;
     x0 = Math.min(x0, o.x);
     y0 = Math.min(y0, o.y);
     x1 = Math.max(x1, o.x + o.w);
-    y1 = Math.max(y1, o.y + (L.h || 40));
+    y1 = Math.max(y1, o.y + (lastLayout.h || 40));
   });
   if (!n) return 0;
-  const b = treeBox(),
+  const b = treeViewportSize(),
     pad = 36,
     k = clamp(Math.min(b.w / (x1 - x0 + pad * 2), b.h / (y1 - y0 + pad * 2), 1), 0.06, 1);
   UI.tree = { k: k, x: b.w / 2 - ((x0 + x1) / 2) * k, y: b.h / 2 - ((y0 + y1) / 2) * k };
-  applyTree();
+  applyTreeTransform();
   return n;
 }
-function zoomTree(f, cx, cy) {
-  const b = treeBox();
-  cx = cx == null ? b.w / 2 : cx;
-  cy = cy == null ? b.h / 2 : cy;
+function zoomTree(factor, centerX, centerY) {
+  const b = treeViewportSize();
+  centerX = centerX == null ? b.w / 2 : centerX;
+  centerY = centerY == null ? b.h / 2 : centerY;
   const t = UI.tree,
-    k = clamp(t.k * f, 0.06, 2.5),
+    k = clamp(t.k * factor, 0.06, 2.5),
     r = k / t.k;
-  UI.tree = { k: k, x: cx - (cx - t.x) * r, y: cy - (cy - t.y) * r };
-  applyTree();
+  UI.tree = { k: k, x: centerX - (centerX - t.x) * r, y: centerY - (centerY - t.y) * r };
+  applyTreeTransform();
 }
-function initialTree() {
+function showInitialTree() {
   reindex();
-  dcMemo.clear();
-  L = layout();
-  const b = treeBox();
-  const adam = S.nodes.find(n => n.name === 'Adam');
-  const o = adam && L.pos.get(adam.id);
-  UI.tree = { k: 0.85, x: 24, y: o ? b.h * 0.42 - o.y * 0.85 : b.h / 2 - L.H * 0.4 };
-  applyTree();
+  descendantCountCache.clear();
+  lastLayout = layoutTree();
+  const b = treeViewportSize();
+  const adam = state.nodes.find(n => n.name === 'Adam');
+  const o = adam && lastLayout.pos.get(adam.id);
+  UI.tree = { k: 0.85, x: 24, y: o ? b.h * 0.42 - o.y * 0.85 : b.h / 2 - lastLayout.H * 0.4 };
+  applyTreeTransform();
 }

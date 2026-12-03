@@ -1,21 +1,21 @@
 /* ---------- Groups: editing ---------- */
-function parseNames(t) {
+function parseNames(text) {
   const seen = new Set();
-  return (t || '')
+  return (text || '')
     .split(/[\n;,]+/)
     .map(x => x.trim())
     .filter(x => x && !seen.has(x.toLowerCase()) && seen.add(x.toLowerCase()));
 }
-function median(a) {
-  if (!a.length) return null;
-  a = a.slice().sort((x, y) => x - y);
-  const m = a.length >> 1;
-  return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+function median(values) {
+  if (!values.length) return null;
+  values = values.slice().sort((x, y) => x - y);
+  const m = values.length >> 1;
+  return values.length % 2 ? values[m] : (values[m - 1] + values[m]) / 2;
 }
-function estimateFrom(ids) {
-  const gs = ids.filter(i => M.nodes.has(i)).map(i => genOf(i));
+function estimateGenerationFrom(ids) {
+  const gs = ids.filter(i => index.nodes.has(i)).map(i => generationOf(i));
   if (!gs.length) return null;
-  const ss = ids.map(i => M.nodes.get(i) && M.nodes.get(i).s).filter(x => x != null && isFinite(x));
+  const ss = ids.map(i => index.nodes.get(i) && index.nodes.get(i).s).filter(x => x != null && isFinite(x));
   return {
     gen: Math.round(median(gs)),
     spread: Math.max.apply(null, gs) - Math.min.apply(null, gs),
@@ -23,12 +23,12 @@ function estimateFrom(ids) {
     n: gs.length,
   };
 }
-function estText(est) {
+function estimateText(est) {
   if (!est) return 'Pick people who appear in the same census or list to estimate a generation.';
   return (
     'Estimated generation \u2248 ' +
     est.gen +
-    (est.s != null ? ', start year \u2248 ' + spanText({ s: est.s, e: null, sEst: true, eEst: false }) : '') +
+    (est.s != null ? ', start year \u2248 ' + dateSpanText({ s: est.s, e: null, sEst: true, eEst: false }) : '') +
     ' (from ' +
     est.n +
     ' ' +
@@ -37,103 +37,105 @@ function estText(est) {
     ').'
   );
 }
-function personResults(q, act, skip) {
-  q = (q || '').trim().toLowerCase();
-  if (!q) return '';
-  const r = S.nodes.filter(n => !(skip && skip.has(n.id)) && n.name.toLowerCase().indexOf(q) >= 0).slice(0, 8);
+function personSearchResults(query, actionName, skipIds) {
+  query = (query || '').trim().toLowerCase();
+  if (!query) return '';
+  const r = state.nodes
+    .filter(n => !(skipIds && skipIds.has(n.id)) && n.name.toLowerCase().indexOf(query) >= 0)
+    .slice(0, 8);
   return (
     r
       .map(
         n =>
           '<button class="row-btn" data-act="' +
-          act +
+          actionName +
           '" data-id="' +
           n.id +
           '"><span class="nm">' +
           esc(n.name) +
           '<br><small>' +
-          esc(ctxOf(n)) +
+          esc(placeInTreeText(n)) +
           ' \u00b7 generation ' +
-          genOf(n.id) +
+          generationOf(n.id) +
           '</small></span></button>'
       )
       .join('') || '<div class="note">No match.</div>'
   );
 }
-const chipsOf = (ids, act) =>
+const personChips = (ids, actionName) =>
   ids
-    .filter(i => M.nodes.has(i))
+    .filter(i => index.nodes.has(i))
     .map(
       i =>
         '<span class="fchip">' +
-        esc(M.nodes.get(i).name) +
+        esc(index.nodes.get(i).name) +
         '<button data-act="' +
-        act +
+        actionName +
         '" data-id="' +
         i +
         '" aria-label="Remove">&times;</button></span>'
     )
     .join('');
-function famChanged() {
+function groupsChanged() {
   reindex();
-  dcMemo.clear();
+  descendantCountCache.clear();
   renderRail();
-  renderInsp();
-  if (!$('#famDlg').hidden) renderFamDlg();
+  renderInspector();
+  if (!$('#famDlg').hidden) renderGroupDialog();
   drawTree();
   save();
 }
-function newFamily(origin) {
+function newGroup(originId) {
   const f = {
     id: uid('f'),
-    name: origin && M.nodes.get(origin) ? 'Descendants of ' + M.nodes.get(origin).name : 'New group',
-    color: famColor(S.families.length),
-    origins: origin ? [origin] : [],
+    name: originId && index.nodes.get(originId) ? 'Descendants of ' + index.nodes.get(originId).name : 'New group',
+    color: groupColor(state.families.length),
+    origins: originId ? [originId] : [],
     manual: [],
     excl: [],
     notes: '',
   };
-  S.families.push(f);
+  state.families.push(f);
   UI.famEdit = f.id;
   UI.fdAlong = [];
   UI.fdText = '';
-  famChanged();
+  groupsChanged();
   $('#famDlg').hidden = false;
-  renderFamDlg();
+  renderGroupDialog();
   const i = $('#famName');
   if (i) {
     i.focus();
     i.select();
   }
 }
-function renderFamDlg() {
-  const f = famById(UI.famEdit);
+function renderGroupDialog() {
+  const f = groupById(UI.famEdit);
   const box = $('#famBox');
   if (!f) {
     $('#famDlg').hidden = true;
     return;
   }
-  const mem = M.fam.get(f.id) || new Set();
-  const hand = f.manual.filter(x => M.nodes.has(x));
-  const ex = f.excl.filter(x => M.nodes.has(x));
-  const pr = M.famParent.get(f.id);
-  const autoP = (f.parent === undefined || (f.parent && !M.famById.has(f.parent))) && pr ? famById(pr).name : '';
+  const mem = index.fam.get(f.id) || new Set();
+  const hand = f.manual.filter(x => index.nodes.has(x));
+  const ex = f.excl.filter(x => index.nodes.has(x));
+  const pr = index.famParent.get(f.id);
+  const autoP = (f.parent === undefined || (f.parent && !index.famById.has(f.parent))) && pr ? groupById(pr).name : '';
   const po =
     '<option value="auto"' +
-    (f.parent === undefined || (f.parent && !M.famById.has(f.parent)) ? ' selected' : '') +
+    (f.parent === undefined || (f.parent && !index.famById.has(f.parent)) ? ' selected' : '') +
     '>Automatic' +
     (autoP ? ' (' + esc(autoP) + ')' : '') +
     '</option><option value="none"' +
     (f.parent === '' ? ' selected' : '') +
     '>Not inside another group</option>' +
-    S.families
+    state.families
       .filter(g => g.id !== f.id)
       .map(
         g => '<option value="' + g.id + '"' + (f.parent === g.id ? ' selected' : '') + '>' + esc(g.name) + '</option>'
       )
       .join('');
   const names = parseNames(UI.fdText);
-  const est = UI.fdAlong.length ? estimateFrom(UI.fdAlong) : null;
+  const est = UI.fdAlong.length ? estimateGenerationFrom(UI.fdAlong) : null;
   box.innerHTML =
     '<div class="sec"><div class="row" style="align-items:center"><input type="text" id="famName" class="i-title" style="flex:1;min-width:0" value="' +
     esc(f.name) +
@@ -148,11 +150,13 @@ function renderFamDlg() {
     (hand.length ? ', plus ' + hand.length + ' added by hand' : '') +
     '. Spouses are not counted.</div></div>' +
     '<div class="sec"><h2>Starts from</h2><div class="chips">' +
-    (chipsOf(f.origins, 'fam-rm-origin') || '<span class="note" style="margin:0">No starting person yet.</span>') +
+    (personChips(f.origins, 'fam-rm-origin') || '<span class="note" style="margin:0">No starting person yet.</span>') +
     '</div>' +
     '<div class="row"><input type="search" id="fdQ" placeholder="Find a person to start from" autocomplete="off" style="flex:1" aria-label="Find a starting person">' +
-    (UI.kind === 'node' && UI.sel && M.nodes.has(UI.sel)
-      ? '<button class="btn sm" data-act="fam-use-sel">Use ' + esc(trunc(M.nodes.get(UI.sel).name, 18)) + '</button>'
+    (UI.kind === 'node' && UI.sel && index.nodes.has(UI.sel)
+      ? '<button class="btn sm" data-act="fam-use-sel">Use ' +
+        esc(truncate(index.nodes.get(UI.sel).name, 18)) +
+        '</button>'
       : '') +
     '</div><div class="res" id="fdRes"></div>' +
     '<div class="lbl">Inside</div><select id="famParent" aria-label="Inside which group">' +
@@ -163,11 +167,11 @@ function renderFamDlg() {
     esc(UI.fdText) +
     '</textarea>' +
     '<div class="lbl">Listed alongside</div><div class="chips">' +
-    (chipsOf(UI.fdAlong, 'fd-rm-along') || '<span class="note" style="margin:0">Nobody chosen.</span>') +
+    (personChips(UI.fdAlong, 'fd-rm-along') || '<span class="note" style="margin:0">Nobody chosen.</span>') +
     '</div>' +
     '<input type="search" id="fdAQ" placeholder="Find someone from the same census" autocomplete="off" aria-label="Find a contemporary"><div class="res" id="fdARes"></div>' +
     '<div class="note">' +
-    esc(estText(est)) +
+    esc(estimateText(est)) +
     '</div>' +
     '<div class="row"><button class="btn primary" data-act="fam-add-people"' +
     (names.length ? '' : ' disabled') +
@@ -179,7 +183,7 @@ function renderFamDlg() {
     (hand.length || ex.length
       ? '<div class="sec"><h2>Added and removed by hand</h2>' +
         (hand.length
-          ? '<div class="lbl">Added</div><div class="chips">' + chipsOf(hand, 'fam-rm-manual') + '</div>'
+          ? '<div class="lbl">Added</div><div class="chips">' + personChips(hand, 'fam-rm-manual') + '</div>'
           : '') +
         (ex.length
           ? '<div class="lbl">Removed from this group</div><div class="chips">' +
@@ -187,7 +191,7 @@ function renderFamDlg() {
               .map(
                 i =>
                   '<span class="fchip">' +
-                  esc(M.nodes.get(i).name) +
+                  esc(index.nodes.get(i).name) +
                   '<button data-act="fam-restore" data-id="' +
                   i +
                   '" aria-label="Put back">&#8634;</button></span>'
@@ -199,15 +203,15 @@ function renderFamDlg() {
       : '') +
     '<div class="sec"><div class="row"><button class="btn danger" data-act="fam-del">Delete group</button><span class="grow"></span><button class="btn primary" data-act="fam-done">Done</button></div><div class="note">Deleting a group never deletes any people.</div></div>';
 }
-function famSection(it) {
-  const mine = M.famAll.get(it.id) || [];
-  const hasOpts = S.families.filter(f => !mine.includes(f.id));
+function groupsSection(person) {
+  const mine = index.famAll.get(person.id) || [];
+  const hasOpts = state.families.filter(f => !mine.includes(f.id));
   let h = '<div class="sec"><h2>Groups</h2>';
   h += mine.length
     ? mine
         .map(fid => {
-          const f = famById(fid),
-            hand = f.manual.includes(it.id);
+          const f = groupById(fid),
+            hand = f.manual.includes(person.id);
           return (
             '<div class="cn"><i class="dot" style="--c:' +
             esc(f.color) +
@@ -236,15 +240,15 @@ function famSection(it) {
         '</select>'
       : '') +
     '<button class="btn sm" data-act="fam-from" title="Make a group of everyone descended from this person">New group from here</button></div></div>';
-  const est = UI.along.length ? estimateFrom(UI.along) : null;
+  const est = UI.along.length ? estimateGenerationFrom(UI.along) : null;
   h +=
     '<div class="sec"><h2>Estimate by contemporaries</h2><div class="note">If you only know who they were listed with, choose those people and this person is placed in their generation.</div>' +
     '<div class="chips">' +
-    chipsOf(UI.along, 'ins-rm-along') +
+    personChips(UI.along, 'ins-rm-along') +
     '</div><input type="search" id="aQ" placeholder="Find a contemporary" autocomplete="off" aria-label="Find a contemporary"><div class="res" id="aRes"></div>' +
     (UI.along.length
       ? '<div class="note">' +
-        esc(estText(est)) +
+        esc(estimateText(est)) +
         '</div><div class="row"><button class="btn sm primary" data-act="ins-apply-along">Apply</button></div>'
       : '') +
     '</div>';

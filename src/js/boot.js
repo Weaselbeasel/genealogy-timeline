@@ -10,14 +10,14 @@ $('#btnReset').textContent = RESET_LABEL;
 reindex();
 renderAll();
 syncView();
-initialTree();
-fitData();
+showInitialTree();
+fitTimelineToData();
 setStatus(
   (function () {
     try {
-      return localStorage.getItem(KEY) ? 'Saved in this browser' : BLANK ? 'Empty' : 'Sample data';
+      return localStorage.getItem(KEY) ? 'Saved in this browser' : STARTS_BLANK ? 'Empty' : 'Sample data';
     } catch (e) {
-      return BLANK ? 'Empty' : 'Sample data';
+      return STARTS_BLANK ? 'Empty' : 'Sample data';
     }
   })()
 );
@@ -29,41 +29,41 @@ window.__gtm = {
     drawTree();
   },
   fam: function (id) {
-    return M.fam.get(id);
+    return index.fam.get(id);
   },
   famDepth: function (id) {
-    return M.famDepth.get(id);
+    return index.famDepth.get(id);
   },
   famParent: function (id) {
-    return M.famParent.get(id);
+    return index.famParent.get(id);
   },
   layout: function () {
-    return L;
+    return lastLayout;
   },
-  select: select,
+  select: selectItem,
   toggleCOL: function (id) {
-    if (COL.has(id)) COL.delete(id);
-    else COL.add(id);
+    if (collapsedIds.has(id)) collapsedIds.delete(id);
+    else collapsedIds.add(id);
   },
   parOf: function (id) {
-    return M.par.get(id);
+    return index.par.get(id);
   },
   tyOf: function (id) {
-    return M.treeType.get(id);
+    return index.treeType.get(id);
   },
   S: function () {
-    return S;
+    return state;
   },
   UI: UI,
-  select: select,
-  act: act,
-  drawGantt: drawGantt,
+  select: selectItem,
+  act: handleAction,
+  drawGantt: drawTimeline,
   drawTree: drawTree,
   layout: function () {
-    return L;
+    return lastLayout;
   },
-  fromP: fromP,
-  toP: toP,
-  spanText: spanText,
+  fromP: fromDecimalYear,
+  toP: toDecimalYear,
+  spanText: dateSpanText,
   syncView: syncView,
 };

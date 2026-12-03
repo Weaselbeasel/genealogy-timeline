@@ -2,7 +2,7 @@
 function renderCanvas(keepFit) {
   reindex();
   if (UI.view === 'tree') drawTree();
-  else drawGantt();
+  else drawTimeline();
 }
 function syncView() {
   const tree = UI.view === 'tree';
@@ -18,5 +18,5 @@ function syncView() {
 function renderAll() {
   reindex();
   renderRail();
-  renderInsp();
+  renderInspector();
 }

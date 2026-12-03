@@ -1,5 +1,5 @@
 /* ---------- Selection ---------- */
-function select(kind, id, reveal) {
+function selectItem(kind, id, reveal) {
   if (UI.sel !== id) UI.along = [];
   UI.sel = id;
   UI.kind = kind;
@@ -10,9 +10,9 @@ function select(kind, id, reveal) {
     rc = revealNode(id);
   }
   renderCanvas();
-  renderInsp();
+  renderInspector();
   if (rc) renderRail();
-  if (kind === 'node' && reveal && UI.view === 'tree') centerOn(id, 0.8);
-  if (id && narrow('(max-width:1180px)')) document.body.classList.add('insp-open');
+  if (kind === 'node' && reveal && UI.view === 'tree') centerTreeOn(id, 0.8);
+  if (id && matchesMedia('(max-width:1180px)')) document.body.classList.add('insp-open');
   else document.body.classList.remove('insp-open');
 }

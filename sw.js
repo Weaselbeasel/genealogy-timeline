@@ -1,6 +1,6 @@
 /* Offline support. tools/build.py rewrites CACHE_NAME with a hash of index.html on every build,
    so installed copies pick up a new version by themselves. */
-const CACHE_NAME = 'gtm-f88d580671';
+const CACHE_NAME = 'gtm-1bc96e415d';
 const APP_FILES = [
   './',
   './index.html',

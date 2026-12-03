@@ -1608,10 +1608,10 @@ const SCHEMA_VERSION = 2;
 
 /* ===== src/js/core.js ===== */
 const SEED = {"nodes":[],"edges":[],"events":[],"tags":[],"circles":[],"lanes":[],"collapsed":[],"v":2};
-const BLANK = !SEED.nodes.length;
-const RESET_LABEL = BLANK ? 'Clear all data' : 'Reset to the sample';
+const STARTS_BLANK = !SEED.nodes.length;
+const RESET_LABEL = STARTS_BLANK ? 'Clear all data' : 'Reset to the sample';
 const KEY = 'gtm-prototype-v1';
-const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const $ = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 const esc = s =>
@@ -1622,49 +1622,49 @@ const esc = s =>
 const uid = p => p + Math.random().toString(36).slice(2, 8);
 const clone = o => JSON.parse(JSON.stringify(o));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const narrow = q => window.matchMedia && window.matchMedia(q).matches;
+const matchesMedia = q => window.matchMedia && window.matchMedia(q).matches;
 
 /* ===== src/js/dates.js ===== */
 /* ---------- Dates: a signed decimal year. BCE year Y starts at -Y, CE year Y starts at Y-1. There is no year 0. ---------- */
-function toP(y, era, m) {
-  y = Math.max(1, Math.round(y));
-  const f = m > 0 ? (m - 1) / 12 : 0;
-  return era === 'BCE' ? -y + f : y - 1 + f;
+function toDecimalYear(year, era, month) {
+  year = Math.max(1, Math.round(year));
+  const f = month > 0 ? (month - 1) / 12 : 0;
+  return era === 'BCE' ? -year + f : year - 1 + f;
 }
-function fromP(p) {
-  if (p < 0) {
-    const y = Math.ceil(-p - 1e-9);
-    const f = p + y;
+function fromDecimalYear(decimalYear) {
+  if (decimalYear < 0) {
+    const y = Math.ceil(-decimalYear - 1e-9);
+    const f = decimalYear + y;
     return { y: y, era: 'BCE', m: f > 0.001 ? Math.min(12, Math.floor(f * 12 + 1e-6) + 1) : 0 };
   }
-  const y = Math.floor(p + 1e-9) + 1;
-  const f = p - (y - 1);
+  const y = Math.floor(decimalYear + 1e-9) + 1;
+  const f = decimalYear - (y - 1);
   return { y: y, era: 'CE', m: f > 0.001 ? Math.min(12, Math.floor(f * 12 + 1e-6) + 1) : 0 };
 }
-const fy = d => (d.m ? MON[d.m - 1] + ' ' : '') + d.y;
-const fmtP = p => {
-  const d = fromP(p);
-  return fy(d) + ' ' + d.era;
+const formatYear = date => (date.m ? MONTH_NAMES[date.m - 1] + ' ' : '') + date.y;
+const formatDecimalYear = decimalYear => {
+  const d = fromDecimalYear(decimalYear);
+  return formatYear(d) + ' ' + d.era;
 };
-function spanText(it) {
-  if (it.s == null) return '';
-  const a = fromP(it.s),
-    sa = it.sEst ? '≈' : '';
-  if (it.e == null) return sa + fy(a) + ' ' + a.era;
-  const b = fromP(it.e),
-    sb = it.eEst ? '≈' : '';
+function dateSpanText(item) {
+  if (item.s == null) return '';
+  const a = fromDecimalYear(item.s),
+    sa = item.sEst ? '≈' : '';
+  if (item.e == null) return sa + formatYear(a) + ' ' + a.era;
+  const b = fromDecimalYear(item.e),
+    sb = item.eEst ? '≈' : '';
   return a.era === b.era
-    ? sa + fy(a) + '–' + sb + fy(b) + ' ' + a.era
-    : sa + fy(a) + ' ' + a.era + '–' + sb + fy(b) + ' ' + b.era;
+    ? sa + formatYear(a) + '–' + sb + formatYear(b) + ' ' + a.era
+    : sa + formatYear(a) + ' ' + a.era + '–' + sb + formatYear(b) + ' ' + b.era;
 }
-function durText(it) {
-  if (it.s == null || it.e == null) return '';
-  const d = it.e - it.s;
+function durationText(item) {
+  if (item.s == null || item.e == null) return '';
+  const d = item.e - item.s;
   if (d < 0) return '';
   return d >= 1.5 ? Math.round(d) + ' yrs' : (Math.round(d * 12) || 1) + ' mo';
 }
-const now = new Date();
-const TODAY = now.getFullYear() - 1 + now.getMonth() / 12;
+const startupDate = new Date();
+const TODAY = startupDate.getFullYear() - 1 + startupDate.getMonth() / 12;
 
 /* ===== src/js/state.js ===== */
 /* ---------- State ---------- */
@@ -1685,28 +1685,28 @@ function migrate(d) {
   }
   return d;
 }
-const FAMCOL = ['#c0507f', '#2f8fd8', '#2f9e44', '#d08a1e', '#7b5fc4', '#1f9d99', '#c4533a', '#6b8e23'];
-const famColor = i => FAMCOL[i % FAMCOL.length];
-function migrateFamilyNodes(d) {
+const GROUP_PALETTE = ['#c0507f', '#2f8fd8', '#2f9e44', '#d08a1e', '#7b5fc4', '#1f9d99', '#c4533a', '#6b8e23'];
+const groupColor = i => GROUP_PALETTE[i % GROUP_PALETTE.length];
+function migrateFamilyNodes(data) {
   /* Older versions had "family" and "group" nodes. Both are now one thing, a group label: an old family node's children become the group's
      starting people. A group node stays in the tree untouched and gets a group of the same name that starts from it. */
-  const old = d.nodes.filter(n => n.kind === 'family' || n.kind === 'group');
+  const old = data.nodes.filter(n => n.kind === 'family' || n.kind === 'group');
   if (!old.length) return;
   const CH = ['child', 'legal', 'descendant'],
     gone = new Set(),
     kidsOf = {},
     parsOf = {};
   old.forEach(F => {
-    kidsOf[F.id] = d.edges.filter(e => e.a === F.id && CH.indexOf(e.type) >= 0).map(e => e.b);
-    parsOf[F.id] = d.edges.filter(e => e.b === F.id && e.type === 'child').map(e => e.a);
+    kidsOf[F.id] = data.edges.filter(e => e.a === F.id && CH.indexOf(e.type) >= 0).map(e => e.b);
+    parsOf[F.id] = data.edges.filter(e => e.b === F.id && e.type === 'child').map(e => e.a);
   });
   old.forEach(F => {
     if (F.kind === 'group') {
       /* a group node stays in the tree as it was, and a group of the same name starts from it */
-      d.families.push({
+      data.families.push({
         id: uid('f'),
         name: F.name || 'Group',
-        color: /^#[0-9a-f]{6}$/i.test(F.color) ? F.color : famColor(d.families.length),
+        color: /^#[0-9a-f]{6}$/i.test(F.color) ? F.color : groupColor(data.families.length),
         origins: [F.id],
         manual: [],
         excl: [],
@@ -1714,10 +1714,10 @@ function migrateFamilyNodes(d) {
       });
       return;
     }
-    d.families.push({
+    data.families.push({
       id: uid('f'),
       name: F.name || 'Group',
-      color: /^#[0-9a-f]{6}$/i.test(F.color) ? F.color : famColor(d.families.length),
+      color: /^#[0-9a-f]{6}$/i.test(F.color) ? F.color : groupColor(data.families.length),
       origins: kidsOf[F.id].slice(),
       manual: [],
       excl: [],
@@ -1736,7 +1736,7 @@ function migrateFamilyNodes(d) {
             (kidsOf[k] || []).map(x => flat(x, seen))
           ))
       : [k];
-  d.families.forEach(f => {
+  data.families.forEach(f => {
     const o = [];
     f.origins.forEach(k =>
       flat(k, new Set()).forEach(x => {
@@ -1749,53 +1749,53 @@ function migrateFamilyNodes(d) {
     (parsOf[id] || []).forEach(pp => {
       if (gone.has(pp)) return;
       (kidsOf[id] || []).forEach(k => {
-        if (!gone.has(k) && !d.edges.some(e => e.a === pp && e.b === k && e.type === 'child'))
-          d.edges.push({ id: uid('e'), a: pp, b: k, type: 'child' });
+        if (!gone.has(k) && !data.edges.some(e => e.a === pp && e.b === k && e.type === 'child'))
+          data.edges.push({ id: uid('e'), a: pp, b: k, type: 'child' });
       });
     });
   });
-  d.edges = d.edges.filter(e => !gone.has(e.a) && !gone.has(e.b));
-  d.nodes = d.nodes.filter(n => !gone.has(n.id));
-  d.collapsed = (d.collapsed || []).filter(x => !gone.has(x));
-  d.nodes.forEach(n => {
+  data.edges = data.edges.filter(e => !gone.has(e.a) && !gone.has(e.b));
+  data.nodes = data.nodes.filter(n => !gone.has(n.id));
+  data.collapsed = (data.collapsed || []).filter(x => !gone.has(x));
+  data.nodes.forEach(n => {
     if (n.kind !== 'individual') n.kind = 'individual';
   });
 }
-function normalize(d) {
-  migrate(d);
-  d.nodes = d.nodes || [];
-  d.edges = d.edges || [];
-  d.events = d.events || [];
-  d.tags = d.tags || [];
-  d.circles = d.circles || [];
-  d.lanes = d.lanes || [];
-  d.collapsed = d.collapsed || [];
-  d.families = Array.isArray(d.families) ? d.families : [];
-  d.famCollapsed = Array.isArray(d.famCollapsed) ? d.famCollapsed : [];
-  migrateFamilyNodes(d);
-  d.families.forEach(f => {
+function normalize(data) {
+  migrate(data);
+  data.nodes = data.nodes || [];
+  data.edges = data.edges || [];
+  data.events = data.events || [];
+  data.tags = data.tags || [];
+  data.circles = data.circles || [];
+  data.lanes = data.lanes || [];
+  data.collapsed = data.collapsed || [];
+  data.families = Array.isArray(data.families) ? data.families : [];
+  data.famCollapsed = Array.isArray(data.famCollapsed) ? data.famCollapsed : [];
+  migrateFamilyNodes(data);
+  data.families.forEach(f => {
     f.name = f.name || 'Family';
-    f.color = /^#[0-9a-f]{6}$/i.test(f.color) ? f.color : famColor(0);
+    f.color = /^#[0-9a-f]{6}$/i.test(f.color) ? f.color : groupColor(0);
     f.origins = f.origins || [];
     f.manual = f.manual || [];
     f.excl = f.excl || [];
   });
-  d.lineStyles = d.lineStyles && typeof d.lineStyles === 'object' ? d.lineStyles : {};
-  d.lineTypes = Array.isArray(d.lineTypes) ? d.lineTypes : [];
+  data.lineStyles = data.lineStyles && typeof data.lineStyles === 'object' ? data.lineStyles : {};
+  data.lineTypes = Array.isArray(data.lineTypes) ? data.lineTypes : [];
   /* Colours from a file are only accepted as #rrggbb, so a shared file cannot slip styling in through a colour field. */
-  d.circles.forEach((c, i) => {
-    if (!/^#[0-9a-f]{6}$/i.test(c.color)) c.color = famColor(i);
+  data.circles.forEach((c, i) => {
+    if (!/^#[0-9a-f]{6}$/i.test(c.color)) c.color = groupColor(i);
   });
   /* Older files coloured some parent lines "legal" or "blood" through a fixed field. They become ordinary named lines the user can edit. */
   {
     const OLD = { legal: ['Legal line', '#2f9e44'], blood: ['Blood line', '#2f8fd8'] },
       made = {};
-    d.edges.forEach(e => {
+    data.edges.forEach(e => {
       if (e.lineage) {
         const k = e.lineage;
         if (OLD[k]) {
           if (!made[k]) {
-            const st = d.lineStyles[k] || {};
+            const st = data.lineStyles[k] || {};
             made[k] = {
               id: uid('l'),
               name: OLD[k][0],
@@ -1803,17 +1803,17 @@ function normalize(d) {
               dash: st.dash || 'solid',
               w: 2.4,
             };
-            d.lineTypes.push(made[k]);
+            data.lineTypes.push(made[k]);
           }
           e.line = made[k].id;
         }
         delete e.lineage;
       }
     });
-    delete d.lineStyles.legal;
-    delete d.lineStyles.blood;
+    delete data.lineStyles.legal;
+    delete data.lineStyles.blood;
   }
-  d.lineTypes = d.lineTypes
+  data.lineTypes = data.lineTypes
     .filter(l => l && typeof l.id === 'string' && /^[\w-]+$/.test(l.id))
     .map(l => ({
       id: l.id,
@@ -1822,8 +1822,8 @@ function normalize(d) {
       dash: l.dash || 'solid',
       w: +l.w || 2.4,
     }));
-  d.edges.forEach(e => {
-    if (e.line && !d.lineTypes.some(l => l.id === e.line)) delete e.line;
+  data.edges.forEach(e => {
+    if (e.line && !data.lineTypes.some(l => l.id === e.line)) delete e.line;
   });
   const fix = o => {
     o.tags = o.tags || [];
@@ -1836,12 +1836,12 @@ function normalize(d) {
     o.sEst = !!o.sEst;
     o.eEst = !!o.eEst;
   };
-  d.nodes.forEach(n => {
+  data.nodes.forEach(n => {
     n.kind = n.kind || 'individual';
     fix(n);
   });
-  d.events.forEach(fix);
-  return d;
+  data.events.forEach(fix);
+  return data;
 }
 function load() {
   try {
@@ -1853,29 +1853,29 @@ function load() {
   } catch (e) {}
   return null;
 }
-let S = load() || normalize(clone(SEED));
-let COL = new Set(S.collapsed);
-let saveTimer = null;
-function setStatus(t) {
+let state = load() || normalize(clone(SEED));
+let collapsedIds = new Set(state.collapsed);
+let saveTimerId = null;
+function setStatus(text) {
   const el = $('#status');
-  if (el) el.textContent = t;
+  if (el) el.textContent = text;
 }
 let savePending = false;
 function saveNow() {
-  clearTimeout(saveTimer);
+  clearTimeout(saveTimerId);
   savePending = false;
   try {
-    S.collapsed = Array.from(COL);
-    localStorage.setItem(KEY, JSON.stringify(S));
+    state.collapsed = Array.from(collapsedIds);
+    localStorage.setItem(KEY, JSON.stringify(state));
     setStatus('Saved in this browser');
   } catch (e) {
     setStatus('Not saved. Download a backup from the Data button.');
   }
 }
 function save() {
-  clearTimeout(saveTimer);
+  clearTimeout(saveTimerId);
   savePending = true;
-  saveTimer = setTimeout(saveNow, 350);
+  saveTimerId = setTimeout(saveNow, 350);
 }
 /* Never lose the last edit: write straight away when the page is hidden, closed or switched away from. */
 window.addEventListener('pagehide', function () {
@@ -1919,23 +1919,23 @@ const UI = {
 
 /* ===== src/js/groups-dialog.js ===== */
 /* ---------- Groups: editing ---------- */
-function parseNames(t) {
+function parseNames(text) {
   const seen = new Set();
-  return (t || '')
+  return (text || '')
     .split(/[\n;,]+/)
     .map(x => x.trim())
     .filter(x => x && !seen.has(x.toLowerCase()) && seen.add(x.toLowerCase()));
 }
-function median(a) {
-  if (!a.length) return null;
-  a = a.slice().sort((x, y) => x - y);
-  const m = a.length >> 1;
-  return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+function median(values) {
+  if (!values.length) return null;
+  values = values.slice().sort((x, y) => x - y);
+  const m = values.length >> 1;
+  return values.length % 2 ? values[m] : (values[m - 1] + values[m]) / 2;
 }
-function estimateFrom(ids) {
-  const gs = ids.filter(i => M.nodes.has(i)).map(i => genOf(i));
+function estimateGenerationFrom(ids) {
+  const gs = ids.filter(i => index.nodes.has(i)).map(i => generationOf(i));
   if (!gs.length) return null;
-  const ss = ids.map(i => M.nodes.get(i) && M.nodes.get(i).s).filter(x => x != null && isFinite(x));
+  const ss = ids.map(i => index.nodes.get(i) && index.nodes.get(i).s).filter(x => x != null && isFinite(x));
   return {
     gen: Math.round(median(gs)),
     spread: Math.max.apply(null, gs) - Math.min.apply(null, gs),
@@ -1943,12 +1943,12 @@ function estimateFrom(ids) {
     n: gs.length,
   };
 }
-function estText(est) {
+function estimateText(est) {
   if (!est) return 'Pick people who appear in the same census or list to estimate a generation.';
   return (
     'Estimated generation \u2248 ' +
     est.gen +
-    (est.s != null ? ', start year \u2248 ' + spanText({ s: est.s, e: null, sEst: true, eEst: false }) : '') +
+    (est.s != null ? ', start year \u2248 ' + dateSpanText({ s: est.s, e: null, sEst: true, eEst: false }) : '') +
     ' (from ' +
     est.n +
     ' ' +
@@ -1957,103 +1957,105 @@ function estText(est) {
     ').'
   );
 }
-function personResults(q, act, skip) {
-  q = (q || '').trim().toLowerCase();
-  if (!q) return '';
-  const r = S.nodes.filter(n => !(skip && skip.has(n.id)) && n.name.toLowerCase().indexOf(q) >= 0).slice(0, 8);
+function personSearchResults(query, actionName, skipIds) {
+  query = (query || '').trim().toLowerCase();
+  if (!query) return '';
+  const r = state.nodes
+    .filter(n => !(skipIds && skipIds.has(n.id)) && n.name.toLowerCase().indexOf(query) >= 0)
+    .slice(0, 8);
   return (
     r
       .map(
         n =>
           '<button class="row-btn" data-act="' +
-          act +
+          actionName +
           '" data-id="' +
           n.id +
           '"><span class="nm">' +
           esc(n.name) +
           '<br><small>' +
-          esc(ctxOf(n)) +
+          esc(placeInTreeText(n)) +
           ' \u00b7 generation ' +
-          genOf(n.id) +
+          generationOf(n.id) +
           '</small></span></button>'
       )
       .join('') || '<div class="note">No match.</div>'
   );
 }
-const chipsOf = (ids, act) =>
+const personChips = (ids, actionName) =>
   ids
-    .filter(i => M.nodes.has(i))
+    .filter(i => index.nodes.has(i))
     .map(
       i =>
         '<span class="fchip">' +
-        esc(M.nodes.get(i).name) +
+        esc(index.nodes.get(i).name) +
         '<button data-act="' +
-        act +
+        actionName +
         '" data-id="' +
         i +
         '" aria-label="Remove">&times;</button></span>'
     )
     .join('');
-function famChanged() {
+function groupsChanged() {
   reindex();
-  dcMemo.clear();
+  descendantCountCache.clear();
   renderRail();
-  renderInsp();
-  if (!$('#famDlg').hidden) renderFamDlg();
+  renderInspector();
+  if (!$('#famDlg').hidden) renderGroupDialog();
   drawTree();
   save();
 }
-function newFamily(origin) {
+function newGroup(originId) {
   const f = {
     id: uid('f'),
-    name: origin && M.nodes.get(origin) ? 'Descendants of ' + M.nodes.get(origin).name : 'New group',
-    color: famColor(S.families.length),
-    origins: origin ? [origin] : [],
+    name: originId && index.nodes.get(originId) ? 'Descendants of ' + index.nodes.get(originId).name : 'New group',
+    color: groupColor(state.families.length),
+    origins: originId ? [originId] : [],
     manual: [],
     excl: [],
     notes: '',
   };
-  S.families.push(f);
+  state.families.push(f);
   UI.famEdit = f.id;
   UI.fdAlong = [];
   UI.fdText = '';
-  famChanged();
+  groupsChanged();
   $('#famDlg').hidden = false;
-  renderFamDlg();
+  renderGroupDialog();
   const i = $('#famName');
   if (i) {
     i.focus();
     i.select();
   }
 }
-function renderFamDlg() {
-  const f = famById(UI.famEdit);
+function renderGroupDialog() {
+  const f = groupById(UI.famEdit);
   const box = $('#famBox');
   if (!f) {
     $('#famDlg').hidden = true;
     return;
   }
-  const mem = M.fam.get(f.id) || new Set();
-  const hand = f.manual.filter(x => M.nodes.has(x));
-  const ex = f.excl.filter(x => M.nodes.has(x));
-  const pr = M.famParent.get(f.id);
-  const autoP = (f.parent === undefined || (f.parent && !M.famById.has(f.parent))) && pr ? famById(pr).name : '';
+  const mem = index.fam.get(f.id) || new Set();
+  const hand = f.manual.filter(x => index.nodes.has(x));
+  const ex = f.excl.filter(x => index.nodes.has(x));
+  const pr = index.famParent.get(f.id);
+  const autoP = (f.parent === undefined || (f.parent && !index.famById.has(f.parent))) && pr ? groupById(pr).name : '';
   const po =
     '<option value="auto"' +
-    (f.parent === undefined || (f.parent && !M.famById.has(f.parent)) ? ' selected' : '') +
+    (f.parent === undefined || (f.parent && !index.famById.has(f.parent)) ? ' selected' : '') +
     '>Automatic' +
     (autoP ? ' (' + esc(autoP) + ')' : '') +
     '</option><option value="none"' +
     (f.parent === '' ? ' selected' : '') +
     '>Not inside another group</option>' +
-    S.families
+    state.families
       .filter(g => g.id !== f.id)
       .map(
         g => '<option value="' + g.id + '"' + (f.parent === g.id ? ' selected' : '') + '>' + esc(g.name) + '</option>'
       )
       .join('');
   const names = parseNames(UI.fdText);
-  const est = UI.fdAlong.length ? estimateFrom(UI.fdAlong) : null;
+  const est = UI.fdAlong.length ? estimateGenerationFrom(UI.fdAlong) : null;
   box.innerHTML =
     '<div class="sec"><div class="row" style="align-items:center"><input type="text" id="famName" class="i-title" style="flex:1;min-width:0" value="' +
     esc(f.name) +
@@ -2068,11 +2070,13 @@ function renderFamDlg() {
     (hand.length ? ', plus ' + hand.length + ' added by hand' : '') +
     '. Spouses are not counted.</div></div>' +
     '<div class="sec"><h2>Starts from</h2><div class="chips">' +
-    (chipsOf(f.origins, 'fam-rm-origin') || '<span class="note" style="margin:0">No starting person yet.</span>') +
+    (personChips(f.origins, 'fam-rm-origin') || '<span class="note" style="margin:0">No starting person yet.</span>') +
     '</div>' +
     '<div class="row"><input type="search" id="fdQ" placeholder="Find a person to start from" autocomplete="off" style="flex:1" aria-label="Find a starting person">' +
-    (UI.kind === 'node' && UI.sel && M.nodes.has(UI.sel)
-      ? '<button class="btn sm" data-act="fam-use-sel">Use ' + esc(trunc(M.nodes.get(UI.sel).name, 18)) + '</button>'
+    (UI.kind === 'node' && UI.sel && index.nodes.has(UI.sel)
+      ? '<button class="btn sm" data-act="fam-use-sel">Use ' +
+        esc(truncate(index.nodes.get(UI.sel).name, 18)) +
+        '</button>'
       : '') +
     '</div><div class="res" id="fdRes"></div>' +
     '<div class="lbl">Inside</div><select id="famParent" aria-label="Inside which group">' +
@@ -2083,11 +2087,11 @@ function renderFamDlg() {
     esc(UI.fdText) +
     '</textarea>' +
     '<div class="lbl">Listed alongside</div><div class="chips">' +
-    (chipsOf(UI.fdAlong, 'fd-rm-along') || '<span class="note" style="margin:0">Nobody chosen.</span>') +
+    (personChips(UI.fdAlong, 'fd-rm-along') || '<span class="note" style="margin:0">Nobody chosen.</span>') +
     '</div>' +
     '<input type="search" id="fdAQ" placeholder="Find someone from the same census" autocomplete="off" aria-label="Find a contemporary"><div class="res" id="fdARes"></div>' +
     '<div class="note">' +
-    esc(estText(est)) +
+    esc(estimateText(est)) +
     '</div>' +
     '<div class="row"><button class="btn primary" data-act="fam-add-people"' +
     (names.length ? '' : ' disabled') +
@@ -2099,7 +2103,7 @@ function renderFamDlg() {
     (hand.length || ex.length
       ? '<div class="sec"><h2>Added and removed by hand</h2>' +
         (hand.length
-          ? '<div class="lbl">Added</div><div class="chips">' + chipsOf(hand, 'fam-rm-manual') + '</div>'
+          ? '<div class="lbl">Added</div><div class="chips">' + personChips(hand, 'fam-rm-manual') + '</div>'
           : '') +
         (ex.length
           ? '<div class="lbl">Removed from this group</div><div class="chips">' +
@@ -2107,7 +2111,7 @@ function renderFamDlg() {
               .map(
                 i =>
                   '<span class="fchip">' +
-                  esc(M.nodes.get(i).name) +
+                  esc(index.nodes.get(i).name) +
                   '<button data-act="fam-restore" data-id="' +
                   i +
                   '" aria-label="Put back">&#8634;</button></span>'
@@ -2119,15 +2123,15 @@ function renderFamDlg() {
       : '') +
     '<div class="sec"><div class="row"><button class="btn danger" data-act="fam-del">Delete group</button><span class="grow"></span><button class="btn primary" data-act="fam-done">Done</button></div><div class="note">Deleting a group never deletes any people.</div></div>';
 }
-function famSection(it) {
-  const mine = M.famAll.get(it.id) || [];
-  const hasOpts = S.families.filter(f => !mine.includes(f.id));
+function groupsSection(person) {
+  const mine = index.famAll.get(person.id) || [];
+  const hasOpts = state.families.filter(f => !mine.includes(f.id));
   let h = '<div class="sec"><h2>Groups</h2>';
   h += mine.length
     ? mine
         .map(fid => {
-          const f = famById(fid),
-            hand = f.manual.includes(it.id);
+          const f = groupById(fid),
+            hand = f.manual.includes(person.id);
           return (
             '<div class="cn"><i class="dot" style="--c:' +
             esc(f.color) +
@@ -2156,15 +2160,15 @@ function famSection(it) {
         '</select>'
       : '') +
     '<button class="btn sm" data-act="fam-from" title="Make a group of everyone descended from this person">New group from here</button></div></div>';
-  const est = UI.along.length ? estimateFrom(UI.along) : null;
+  const est = UI.along.length ? estimateGenerationFrom(UI.along) : null;
   h +=
     '<div class="sec"><h2>Estimate by contemporaries</h2><div class="note">If you only know who they were listed with, choose those people and this person is placed in their generation.</div>' +
     '<div class="chips">' +
-    chipsOf(UI.along, 'ins-rm-along') +
+    personChips(UI.along, 'ins-rm-along') +
     '</div><input type="search" id="aQ" placeholder="Find a contemporary" autocomplete="off" aria-label="Find a contemporary"><div class="res" id="aRes"></div>' +
     (UI.along.length
       ? '<div class="note">' +
-        esc(estText(est)) +
+        esc(estimateText(est)) +
         '</div><div class="row"><button class="btn sm primary" data-act="ins-apply-along">Apply</button></div>'
       : '') +
     '</div>';
@@ -2173,9 +2177,9 @@ function famSection(it) {
 
 /* ===== src/js/index.js ===== */
 /* ---------- Index ---------- */
-let M;
+let index;
 function reindex() {
-  M = {
+  index = {
     nodes: new Map(),
     events: new Map(),
     tags: new Map(),
@@ -2185,39 +2189,39 @@ function reindex() {
     treeEdge: new Set(),
     inc: new Map(),
   };
-  S.nodes.forEach(n => M.nodes.set(n.id, n));
-  S.events.forEach(e => M.events.set(e.id, e));
-  S.tags.forEach(t => M.tags.set(t.id, t));
-  S.circles.forEach(c => M.circles.set(c.id, c));
-  const valid = e => M.nodes.has(e.a) && M.nodes.has(e.b) && e.a !== e.b;
-  S.edges.forEach(e => {
+  state.nodes.forEach(n => index.nodes.set(n.id, n));
+  state.events.forEach(e => index.events.set(e.id, e));
+  state.tags.forEach(t => index.tags.set(t.id, t));
+  state.circles.forEach(c => index.circles.set(c.id, c));
+  const valid = e => index.nodes.has(e.a) && index.nodes.has(e.b) && e.a !== e.b;
+  state.edges.forEach(e => {
     if (!valid(e)) return;
-    (M.inc.get(e.a) || M.inc.set(e.a, []).get(e.a)).push(e);
-    (M.inc.get(e.b) || M.inc.set(e.b, []).get(e.b)).push(e);
+    (index.inc.get(e.a) || index.inc.set(e.a, []).get(e.a)).push(e);
+    (index.inc.get(e.b) || index.inc.set(e.b, []).get(e.b)).push(e);
   });
-  M.treeType = new Map();
+  index.treeType = new Map();
   const canAdopt = (p, c) => {
-    if (p === c || M.par.has(c)) return false;
+    if (p === c || index.par.has(c)) return false;
     let x = p,
       g = 0;
     while (x && g++ < 500) {
       if (x === c) return false;
-      x = M.par.get(x);
+      x = index.par.get(x);
     }
     return true;
   };
   const take = (e, p, c) => {
-    M.par.set(c, p);
-    M.treeEdge.add(e.id);
-    M.treeType.set(c, e.type);
-    (M.kids.get(p) || M.kids.set(p, []).get(p)).push(c);
+    index.par.set(c, p);
+    index.treeEdge.add(e.id);
+    index.treeType.set(c, e.type);
+    (index.kids.get(p) || index.kids.set(p, []).get(p)).push(c);
   };
   /* 1. Blood parents first. */
-  S.edges.forEach(e => {
+  state.edges.forEach(e => {
     if (valid(e) && e.type === 'child' && canAdopt(e.a, e.b)) take(e, e.a, e.b);
   });
   /* A descendant (some generations down, not necessarily a child) hangs under their ancestor the same way. */
-  S.edges.forEach(e => {
+  state.edges.forEach(e => {
     if (valid(e) && e.type === 'descendant' && canAdopt(e.a, e.b)) take(e, e.a, e.b);
   });
   /* 2. Anyone still parentless who is tied to the tree by a spouse or other link hangs beside that person, so in-laws
@@ -2227,11 +2231,11 @@ function reindex() {
       guard = 0;
     while (any && guard++ < 50) {
       any = false;
-      S.edges.forEach(e => {
+      state.edges.forEach(e => {
         if (!valid(e) || (e.type !== 'spouse' && e.type !== 'link')) return;
-        const aP = M.par.has(e.a),
-          bP = M.par.has(e.b);
-        if (!bP && (aP || !needAnchorParent) && canAdopt(e.a, e.b) && (aP || !M.par.has(e.b))) {
+        const aP = index.par.has(e.a),
+          bP = index.par.has(e.b);
+        if (!bP && (aP || !needAnchorParent) && canAdopt(e.a, e.b) && (aP || !index.par.has(e.b))) {
           if (needAnchorParent && !aP) return;
           take(e, e.a, e.b);
           any = true;
@@ -2244,7 +2248,7 @@ function reindex() {
     }
   };
   attach(true);
-  S.edges.forEach(e => {
+  state.edges.forEach(e => {
     if (valid(e) && e.type === 'legal' && canAdopt(e.a, e.b)) take(e, e.a, e.b);
   });
   attach(true);
@@ -2255,14 +2259,14 @@ function reindex() {
   const rootOf = id => {
     let x = id,
       g = 0;
-    while (M.par.has(x) && g++ < 900) x = M.par.get(x);
+    while (index.par.has(x) && g++ < 900) x = index.par.get(x);
     return x;
   };
   const szMemo = new Map();
   const sz = id => {
     if (szMemo.has(id)) return szMemo.get(id);
     let c = 1;
-    (M.kids.get(id) || []).forEach(k => {
+    (index.kids.get(id) || []).forEach(k => {
       c += sz(k);
     });
     szMemo.set(id, c);
@@ -2273,37 +2277,37 @@ function reindex() {
     const path = [X];
     let x = X,
       g = 0;
-    while (M.par.has(x) && g++ < 900) {
-      x = M.par.get(x);
+    while (index.par.has(x) && g++ < 900) {
+      x = index.par.get(x);
       path.push(x);
     }
-    const old = path.map(n => M.treeType.get(n));
+    const old = path.map(n => index.treeType.get(n));
     for (let i = 0; i < path.length - 1; i++) {
-      const k = M.kids.get(path[i + 1]);
+      const k = index.kids.get(path[i + 1]);
       if (k) {
         const j = k.indexOf(path[i]);
         if (j >= 0) k.splice(j, 1);
       }
     }
     for (let i = 1; i < path.length; i++) {
-      M.par.set(path[i], path[i - 1]);
-      M.treeType.set(path[i], revT(old[i - 1]));
-      const k = M.kids.get(path[i - 1]) || M.kids.set(path[i - 1], []).get(path[i - 1]);
+      index.par.set(path[i], path[i - 1]);
+      index.treeType.set(path[i], revT(old[i - 1]));
+      const k = index.kids.get(path[i - 1]) || index.kids.set(path[i - 1], []).get(path[i - 1]);
       k.unshift(path[i]);
     }
-    M.par.set(X, Y);
-    M.treeType.set(X, e.type === 'legal' || e.type === 'descendant' ? (X === e.b ? e.type : 'reverse') : e.type);
-    M.treeEdge.add(e.id);
-    (M.kids.get(Y) || M.kids.set(Y, []).get(Y)).push(X);
+    index.par.set(X, Y);
+    index.treeType.set(X, e.type === 'legal' || e.type === 'descendant' ? (X === e.b ? e.type : 'reverse') : e.type);
+    index.treeEdge.add(e.id);
+    (index.kids.get(Y) || index.kids.set(Y, []).get(Y)).push(X);
     szMemo.clear();
   };
-  const joiners = S.edges.filter(
+  const joiners = state.edges.filter(
     e => valid(e) && (e.type === 'spouse' || e.type === 'link' || e.type === 'legal' || e.type === 'descendant')
   );
   for (let pass = 0; pass < 2; pass++) {
     for (let guard = 0; guard < 60; guard++) {
       szMemo.clear();
-      const rs = S.nodes.filter(n => !M.par.has(n.id));
+      const rs = state.nodes.filter(n => !index.par.has(n.id));
       if (rs.length < 2) break;
       const main = rs.reduce((a, b) => (sz(b.id) > sz(a.id) ? b : a)).id;
       let did = false;
@@ -2331,46 +2335,58 @@ function reindex() {
       if (!did) break;
     }
   }
-  computeFamilies(valid);
+  computeGroups(valid);
   /* Date check: a child dated before a parent. */
-  M.issues = [];
-  M.issuesOf = new Map();
-  M.issueEdges = new Set();
-  M.issueNodes = new Set();
-  const note = (id, m) => (M.issuesOf.get(id) || M.issuesOf.set(id, []).get(id)).push(m);
-  S.edges.forEach(e => {
+  index.issues = [];
+  index.issuesOf = new Map();
+  index.issueEdges = new Set();
+  index.issueNodes = new Set();
+  const note = (id, m) => (index.issuesOf.get(id) || index.issuesOf.set(id, []).get(id)).push(m);
+  state.edges.forEach(e => {
     if (!valid(e) || (e.type !== 'child' && e.type !== 'legal' && e.type !== 'descendant')) return;
-    const P = M.nodes.get(e.a),
-      C = M.nodes.get(e.b);
+    const P = index.nodes.get(e.a),
+      C = index.nodes.get(e.b);
     if (P.s == null || C.s == null || C.s >= P.s) return;
-    M.issues.push({ edge: e.id, parent: P.id, child: C.id });
-    M.issueEdges.add(e.id);
-    M.issueNodes.add(C.id);
-    note(C.id, 'Dated ' + fmtP(C.s) + ', before their parent ' + P.name + ' (' + fmtP(P.s) + ').');
-    note(P.id, 'Their child ' + C.name + ' is dated ' + fmtP(C.s) + ', before them (' + fmtP(P.s) + ').');
+    index.issues.push({ edge: e.id, parent: P.id, child: C.id });
+    index.issueEdges.add(e.id);
+    index.issueNodes.add(C.id);
+    note(
+      C.id,
+      'Dated ' + formatDecimalYear(C.s) + ', before their parent ' + P.name + ' (' + formatDecimalYear(P.s) + ').'
+    );
+    note(
+      P.id,
+      'Their child ' +
+        C.name +
+        ' is dated ' +
+        formatDecimalYear(C.s) +
+        ', before them (' +
+        formatDecimalYear(P.s) +
+        ').'
+    );
   });
 }
 /* A group is its starting people plus everyone descended from them by blood (parent, descendant or legal-child lines).
    Spouses do not join. People added by hand join too, and a group inside another adds its members to the outer one. */
-function computeFamilies(valid) {
-  M.fam = new Map();
-  M.famOf = new Map();
-  M.famAll = new Map();
-  M.famParent = new Map();
-  M.famDepth = new Map();
-  M.cens = [];
-  M.famById = new Map();
-  const fs = S.families;
-  fs.forEach(f => M.famById.set(f.id, f));
+function computeGroups(valid) {
+  index.fam = new Map();
+  index.famOf = new Map();
+  index.famAll = new Map();
+  index.famParent = new Map();
+  index.famDepth = new Map();
+  index.cens = [];
+  index.famById = new Map();
+  const fs = state.families;
+  fs.forEach(f => index.famById.set(f.id, f));
   const adj = new Map();
-  S.edges.forEach(e => {
+  state.edges.forEach(e => {
     if (valid(e) && (e.type === 'child' || e.type === 'descendant' || e.type === 'legal'))
       (adj.get(e.a) || adj.set(e.a, []).get(e.a)).push(e.b);
   });
   fs.forEach(f => {
     const ex = new Set(f.excl);
     const mem = new Set();
-    const st = f.origins.filter(o => M.nodes.has(o) && !ex.has(o)).concat(f.manual.filter(o => M.nodes.has(o)));
+    const st = f.origins.filter(o => index.nodes.has(o) && !ex.has(o)).concat(f.manual.filter(o => index.nodes.has(o)));
     while (st.length) {
       const x = st.pop();
       if (mem.has(x)) continue;
@@ -2379,40 +2395,40 @@ function computeFamilies(valid) {
         if (!ex.has(c) && !mem.has(c)) st.push(c);
       });
     }
-    M.fam.set(f.id, mem);
+    index.fam.set(f.id, mem);
   });
   /* People added by hand with no connections hang beside their group's first starting person, at their estimated generation. */
   fs.forEach(f => {
-    const anchor = f.origins.find(o => M.nodes.has(o));
+    const anchor = f.origins.find(o => index.nodes.has(o));
     if (!anchor) return;
     f.manual.forEach(x => {
       if (
         x === anchor ||
-        !M.nodes.has(x) ||
-        M.par.has(x) ||
-        (M.inc.get(x) || []).length ||
-        (M.kids.get(x) || []).length
+        !index.nodes.has(x) ||
+        index.par.has(x) ||
+        (index.inc.get(x) || []).length ||
+        (index.kids.get(x) || []).length
       )
         return;
-      M.par.set(x, anchor);
-      M.treeType.set(x, 'census');
-      (M.kids.get(anchor) || M.kids.set(anchor, []).get(anchor)).push(x);
-      M.cens.push([anchor, x]);
+      index.par.set(x, anchor);
+      index.treeType.set(x, 'census');
+      (index.kids.get(anchor) || index.kids.set(anchor, []).get(anchor)).push(x);
+      index.cens.push([anchor, x]);
     });
   });
   /* Which group sits inside which: chosen by hand, or else the smallest bigger group that contains all its starting people. */
   fs.forEach(f => {
     let pr = null;
     if (f.parent === '') pr = null;
-    else if (f.parent && f.parent !== f.id && M.famById.has(f.parent)) pr = f.parent;
+    else if (f.parent && f.parent !== f.id && index.famById.has(f.parent)) pr = f.parent;
     else {
-      const mine = f.origins.filter(o => M.nodes.has(o));
+      const mine = f.origins.filter(o => index.nodes.has(o));
       if (mine.length) {
         let bs = 1e9;
-        const fm = M.fam.get(f.id);
+        const fm = index.fam.get(f.id);
         fs.forEach(g => {
           if (g === f) return;
-          const gm = M.fam.get(g.id);
+          const gm = index.fam.get(g.id);
           if (gm.size > fm.size && gm.size < bs && mine.every(o => gm.has(o))) {
             pr = g.id;
             bs = gm.size;
@@ -2420,90 +2436,90 @@ function computeFamilies(valid) {
         });
       }
     }
-    M.famParent.set(f.id, pr);
+    index.famParent.set(f.id, pr);
   });
   fs.forEach(f => {
     const seen = new Set([f.id]);
-    let x = M.famParent.get(f.id);
+    let x = index.famParent.get(f.id);
     while (x) {
       if (seen.has(x)) {
-        M.famParent.set(f.id, null);
+        index.famParent.set(f.id, null);
         break;
       }
       seen.add(x);
-      x = M.famParent.get(x);
+      x = index.famParent.get(x);
     }
   });
   fs.forEach(f => {
     let d = 1,
-      x = M.famParent.get(f.id);
+      x = index.famParent.get(f.id);
     while (x && d < 30) {
       d++;
-      x = M.famParent.get(x);
+      x = index.famParent.get(x);
     }
-    M.famDepth.set(f.id, d);
+    index.famDepth.set(f.id, d);
   });
   fs.slice()
-    .sort((a, b) => M.famDepth.get(b.id) - M.famDepth.get(a.id))
+    .sort((a, b) => index.famDepth.get(b.id) - index.famDepth.get(a.id))
     .forEach(f => {
-      const pr = M.famParent.get(f.id);
+      const pr = index.famParent.get(f.id);
       if (pr) {
-        const pm = M.fam.get(pr);
-        M.fam.get(f.id).forEach(x => pm.add(x));
+        const pm = index.fam.get(pr);
+        index.fam.get(f.id).forEach(x => pm.add(x));
       }
     });
   fs.forEach(f => {
     const ex = new Set(f.excl);
-    const m = M.fam.get(f.id);
+    const m = index.fam.get(f.id);
     ex.forEach(x => {
       if (!f.manual.includes(x)) m.delete(x);
     });
   });
   fs.forEach(f =>
-    M.fam.get(f.id).forEach(x => {
-      (M.famAll.get(x) || M.famAll.set(x, []).get(x)).push(f.id);
+    index.fam.get(f.id).forEach(x => {
+      (index.famAll.get(x) || index.famAll.set(x, []).get(x)).push(f.id);
     })
   );
-  M.famAll.forEach((arr, x) => {
-    arr.sort((a, b) => M.famDepth.get(b) - M.famDepth.get(a) || M.fam.get(a).size - M.fam.get(b).size);
-    M.famOf.set(x, arr[0]);
+  index.famAll.forEach((arr, x) => {
+    arr.sort((a, b) => index.famDepth.get(b) - index.famDepth.get(a) || index.fam.get(a).size - index.fam.get(b).size);
+    index.famOf.set(x, arr[0]);
   });
 }
-const roots = () => S.nodes.filter(n => !M.par.has(n.id));
+const rootPeople = () => state.nodes.filter(n => !index.par.has(n.id));
 const ancestors = id => {
   const out = [];
-  let p = M.par.get(id),
+  let p = index.par.get(id),
     g = 0;
   while (p && g++ < 200) {
     out.push(p);
-    p = M.par.get(p);
+    p = index.par.get(p);
   }
   return out;
 };
-const dcMemo = new Map();
-function descCount(id) {
-  if (dcMemo.has(id)) return dcMemo.get(id);
+const descendantCountCache = new Map();
+function descendantCount(id) {
+  if (descendantCountCache.has(id)) return descendantCountCache.get(id);
   let c = 0;
-  (M.kids.get(id) || []).forEach(k => {
-    c += 1 + descCount(k);
+  (index.kids.get(id) || []).forEach(k => {
+    c += 1 + descendantCount(k);
   });
-  dcMemo.set(id, c);
+  descendantCountCache.set(id, c);
   return c;
 }
 /* Bar colour: the person's own colour, else their first circle, else their group (the most specific one), else automatic. */
-const colorOf = it => {
-  if (it.color) return it.color;
-  const c = (it.circles || []).map(id => M.circles.get(id)).find(Boolean);
+const itemColor = item => {
+  if (item.color) return item.color;
+  const c = (item.circles || []).map(id => index.circles.get(id)).find(Boolean);
   if (c && c.color) return c.color;
-  const fid = M.famOf && M.famOf.get(it.id),
-    f = fid && M.famById && M.famById.get(fid);
+  const fid = index.famOf && index.famOf.get(item.id),
+    f = fid && index.famById && index.famById.get(fid);
   if (f && f.color) return f.color;
-  return it.id && it.id.indexOf('ev') === 0 ? 'var(--accent)' : 'var(--faint)';
+  return item.id && item.id.indexOf('ev') === 0 ? 'var(--accent)' : 'var(--faint)';
 };
-const ctxOf = n => {
-  const p = M.par.get(n.id);
+const placeInTreeText = person => {
+  const p = index.par.get(person.id);
   if (!p) return 'top of a tree';
-  const ty = M.treeType.get(n.id);
+  const ty = index.treeType.get(person.id);
   return (
     (ty === 'spouse'
       ? 'spouse of '
@@ -2515,45 +2531,45 @@ const ctxOf = n => {
             ? 'listed with the group of '
             : ty === 'reverse'
               ? 'parent of '
-              : 'child of ') + M.nodes.get(p).name
+              : 'child of ') + index.nodes.get(p).name
   );
 };
-const hasGen = n => n && typeof n.gen === 'number' && isFinite(n.gen);
-const genOf = (id, skipSelf) => {
+const hasGenerationOverride = person => person && typeof person.gen === 'number' && isFinite(person.gen);
+const generationOf = (id, ignoreOwnOverride) => {
   let n = 0,
     x = id,
     g = 0;
   for (;;) {
-    const nd = M.nodes.get(x);
-    if (!(skipSelf && x === id) && hasGen(nd)) return nd.gen + n;
-    if (!M.par.has(x) || g++ > 500) return n;
-    const ty = M.treeType.get(x);
+    const nd = index.nodes.get(x);
+    if (!(ignoreOwnOverride && x === id) && hasGenerationOverride(nd)) return nd.gen + n;
+    if (!index.par.has(x) || g++ > 500) return n;
+    const ty = index.treeType.get(x);
     if (ty === 'child' || ty === 'legal' || ty === 'descendant' || ty === 'census') n++;
     else if (ty === 'reverse') n--;
-    x = M.par.get(x);
+    x = index.par.get(x);
   }
 };
 
 /* ===== src/js/filters.js ===== */
 /* ---------- Filters ---------- */
-const filtersOn = () => !!(UI.q || UI.fTag || UI.fCircle || UI.fFam);
-function itemMatches(it) {
-  if (UI.fTag && !it.tags.includes(UI.fTag)) return false;
-  if (UI.fCircle && !it.circles.includes(UI.fCircle)) return false;
-  if (UI.fFam && !(M.fam.get(UI.fFam) || new Set()).has(it.id)) return false;
-  if (UI.q && it.name.toLowerCase().indexOf(UI.q.toLowerCase()) < 0) return false;
+const filtersActive = () => !!(UI.q || UI.fTag || UI.fCircle || UI.fFam);
+function itemMatches(item) {
+  if (UI.fTag && !item.tags.includes(UI.fTag)) return false;
+  if (UI.fCircle && !item.circles.includes(UI.fCircle)) return false;
+  if (UI.fFam && !(index.fam.get(UI.fFam) || new Set()).has(item.id)) return false;
+  if (UI.q && item.name.toLowerCase().indexOf(UI.q.toLowerCase()) < 0) return false;
   return true;
 }
-function forceOpen() {
+function idsOpenedByFilters() {
   const s = new Set();
-  if (!filtersOn()) return s;
-  S.nodes.forEach(n => {
+  if (!filtersActive()) return s;
+  state.nodes.forEach(n => {
     if (itemMatches(n)) {
-      let p = M.par.get(n.id),
+      let p = index.par.get(n.id),
         g = 0;
       while (p && !s.has(p) && g++ < 200) {
         s.add(p);
-        p = M.par.get(p);
+        p = index.par.get(p);
       }
     }
   });
@@ -2563,7 +2579,7 @@ function forceOpen() {
 /* ===== src/js/tree-layout.js ===== */
 /* ---------- Tree layout ---------- */
 /* Row density: comfortable is the original look. Compact and dense shrink the rows, text and gaps so large trees fit. */
-const DENS = {
+const DENSITIES = {
   comfortable: {
     H: 34,
     ROW: 42,
@@ -2613,72 +2629,72 @@ const DENS = {
     sub: false,
   },
 };
-let DS = DENS.comfortable,
+let density = DENSITIES.comfortable,
   H = 34,
   ROW = 42,
   GAPX = 38;
-const TG = () => DS.tr * 2 + 4;
-function setDensity(k) {
-  DS = DENS[k] || DENS.comfortable;
-  H = DS.H;
-  ROW = DS.ROW;
-  GAPX = DS.GAPX;
+const toggleGap = () => density.tr * 2 + 4;
+function setDensity(densityName) {
+  density = DENSITIES[densityName] || DENSITIES.comfortable;
+  H = density.H;
+  ROW = density.ROW;
+  GAPX = density.GAPX;
   const s = $('#treeSvg');
-  s.style.setProperty('--nfs', DS.fs + 'px');
-  s.style.setProperty('--tfs', DS.tfs + 'px');
+  s.style.setProperty('--nfs', density.fs + 'px');
+  s.style.setProperty('--tfs', density.tfs + 'px');
 }
-const nodeW = n => {
-  const a = Math.min(dispName(n).length, 30) * DS.chw + DS.tx + 13;
-  const b = DS.sub && n.s != null ? spanText(n).length * 5.8 + 30 : 0;
-  return Math.round(Math.max(DS.minW, a, b));
+const nodeWidth = person => {
+  const a = Math.min(displayName(person).length, 30) * density.chw + density.tx + 13;
+  const b = density.sub && person.s != null ? dateSpanText(person).length * 5.8 + 30 : 0;
+  return Math.round(Math.max(density.minW, a, b));
 };
-const trunc = (t, n) => (t.length > n ? t.slice(0, n - 1) + '…' : t);
-let L = null,
-  FC = new Map(),
-  FK = null;
-const famById = id => M && M.famById && M.famById.get(id);
+const truncate = (text, maxLength) => (text.length > maxLength ? text.slice(0, maxLength - 1) + '…' : text);
+let lastLayout = null,
+  foldedGroupOf = new Map(),
+  focusedGroupKeep = null;
+const groupById = id => index && index.famById && index.famById.get(id);
 /* Starting people of collapsed families fold into one bubble carrying the family's name. */
-function famCollapseMap() {
+function foldedGroupMap() {
   const m = new Map();
-  S.families
+  state.families
     .slice()
-    .sort((a, b) => M.famDepth.get(a.id) - M.famDepth.get(b.id))
+    .sort((a, b) => index.famDepth.get(a.id) - index.famDepth.get(b.id))
     .forEach(f => {
-      if (S.famCollapsed.includes(f.id) || (UI.famLevel && M.famDepth.get(f.id) === UI.famLevel))
+      if (state.famCollapsed.includes(f.id) || (UI.famLevel && index.famDepth.get(f.id) === UI.famLevel))
         f.origins.forEach(o => {
-          if (M.nodes.has(o) && !m.has(o)) m.set(o, f.id);
+          if (index.nodes.has(o) && !m.has(o)) m.set(o, f.id);
         });
     });
   return m;
 }
-function famKeep() {
-  const f = UI.famFocus && M.fam.get(UI.famFocus);
+function focusedGroupMembers() {
+  const f = UI.famFocus && index.fam.get(UI.famFocus);
   if (!f) return null;
   const k = new Set(f);
   f.forEach(id => {
-    (M.kids.get(id) || []).forEach(c => {
-      const t = M.treeType.get(c);
+    (index.kids.get(id) || []).forEach(c => {
+      const t = index.treeType.get(c);
       if (t === 'spouse' || t === 'link') k.add(c);
     });
   });
   return k;
 }
-const dispName = n => {
-  const fid = FC.get(n.id);
-  if (fid && M.fam.has(fid)) {
-    const f = famById(fid);
-    return f.name + ' \u00b7 ' + M.fam.get(fid).size;
+const displayName = person => {
+  const fid = foldedGroupOf.get(person.id);
+  if (fid && index.fam.has(fid)) {
+    const f = groupById(fid);
+    return f.name + ' \u00b7 ' + index.fam.get(fid).size;
   }
-  return n.name || '';
+  return person.name || '';
 };
-const colDelta = id => {
-  const ty = M.treeType.get(id);
+const columnStep = id => {
+  const ty = index.treeType.get(id);
   return ty === 'child' || ty === 'legal' || ty === 'descendant' || ty === 'census' ? 1 : ty === 'reverse' ? -1 : 0;
 };
-function layout() {
-  FC = famCollapseMap();
-  FK = famKeep();
-  const forced = forceOpen();
+function layoutTree() {
+  foldedGroupOf = foldedGroupMap();
+  focusedGroupKeep = focusedGroupMembers();
+  const forced = idsOpenedByFilters();
   const gen = UI.cols === 'gen';
   const pos = new Map(),
     vis = [];
@@ -2686,26 +2702,41 @@ function layout() {
   /* Pass 1: decide each visible node's column and how its children group. In generation mode a married-in person's own
      family (rev) sits one column to the left, spouses and links (same) share the column, children (cen) go one right. */
   function build(n, col) {
-    const all = (M.kids.get(n.id) || []).filter(k => !FK || FK.has(k));
-    if (gen && hasGen(n)) col = n.gen;
-    const o = { n: n, d: col, w: nodeW(n), y: 0, x: 0, has: all.length > 0, col: false, rev: [], cen: [], same: [] };
+    const all = (index.kids.get(n.id) || []).filter(k => !focusedGroupKeep || focusedGroupKeep.has(k));
+    if (gen && hasGenerationOverride(n)) col = n.gen;
+    const o = {
+      n: n,
+      d: col,
+      w: nodeWidth(n),
+      y: 0,
+      x: 0,
+      has: all.length > 0,
+      col: false,
+      rev: [],
+      cen: [],
+      same: [],
+    };
     pos.set(n.id, o);
     vis.push(o);
-    if (!o.has || (((!FK && COL.has(n.id)) || FC.has(n.id)) && !forced.has(n.id))) {
+    if (!o.has || (((!focusedGroupKeep && collapsedIds.has(n.id)) || foldedGroupOf.has(n.id)) && !forced.has(n.id))) {
       o.col = o.has;
       return o;
     }
     all.forEach(k => {
-      const kn = M.nodes.get(k);
-      if (gen && M.treeType.get(k) === 'reverse') o.rev.push(build(kn, col - 1));
-      else if (gen && colDelta(k) === 0) o.same.push(build(kn, col));
-      else o.cen.push(build(kn, gen ? col + colDelta(k) : col + 1));
+      const kn = index.nodes.get(k);
+      if (gen && index.treeType.get(k) === 'reverse') o.rev.push(build(kn, col - 1));
+      else if (gen && columnStep(k) === 0) o.same.push(build(kn, col));
+      else o.cen.push(build(kn, gen ? col + columnStep(k) : col + 1));
     });
     return o;
   }
-  const tops = (FK ? S.nodes.filter(n => FK.has(n.id) && !(M.par.has(n.id) && FK.has(M.par.get(n.id)))) : roots()).map(
-    r => build(r, FK && gen ? genOf(r.id) : 0)
-  );
+  const tops = (
+    focusedGroupKeep
+      ? state.nodes.filter(
+          n => focusedGroupKeep.has(n.id) && !(index.par.has(n.id) && focusedGroupKeep.has(index.par.get(n.id)))
+        )
+      : rootPeople()
+  ).map(r => build(r, focusedGroupKeep && gen ? generationOf(r.id) : 0));
   if (UI.pack) {
     /* Pass 2 (packed): every branch keeps, per column, the highest and lowest row it uses. A branch slides up until it
        only just clears the branches before it in the columns they share, so a thin early branch can sit in the empty
@@ -2818,7 +2849,7 @@ function layout() {
   });
   const widths = [];
   vis.forEach(o => {
-    widths[o.d] = Math.max(widths[o.d] || 0, o.w + (o.has ? TG() + 26 : 0));
+    widths[o.d] = Math.max(widths[o.d] || 0, o.w + (o.has ? toggleGap() + 26 : 0));
   });
   for (let i = 0; i < widths.length; i++) if (widths[i] == null) widths[i] = 0;
   const xs = [0];
@@ -2843,63 +2874,63 @@ function layout() {
   const W = widths.length ? xs[xs.length - 1] + widths[widths.length - 1] : 0;
   return { pos: pos, vis: vis, W: W, H: y, xs: xs, minC: minC, widths: widths, h: H };
 }
-function visAnc(id) {
+function visibleAncestor(id) {
   let c = id,
     g = 0;
-  while (c && !L.pos.has(c) && g++ < 200) c = M.par.get(c);
+  while (c && !lastLayout.pos.has(c) && g++ < 200) c = index.par.get(c);
   return c;
 }
-function treePath(a, b) {
-  const x1 = a.x + a.w + TG(),
-    y1 = a.y,
-    x2 = b.x,
-    y2 = b.y,
+function forwardEdgePath(from, to) {
+  const x1 = from.x + from.w + toggleGap(),
+    y1 = from.y,
+    x2 = to.x,
+    y2 = to.y,
     m = x1 + (x2 - x1) * 0.5;
   return 'M' + x1 + ' ' + y1 + 'C' + m + ' ' + y1 + ' ' + m + ' ' + y2 + ' ' + x2 + ' ' + y2;
 }
 /* Same column (a spouse beside their partner): drop down a gutter just left of the column and step in. */
-function samePath(a, b) {
-  const gx = a.x - Math.max(6, GAPX * 0.4);
-  return 'M' + a.x + ' ' + a.y + 'H' + gx + 'V' + b.y + 'H' + b.x;
+function sameColumnEdgePath(from, to) {
+  const gx = from.x - Math.max(6, GAPX * 0.4);
+  return 'M' + from.x + ' ' + from.y + 'H' + gx + 'V' + to.y + 'H' + to.x;
 }
-function crossPath(a, b) {
-  const ay = a.y,
-    by = b.y;
-  if (a.x + a.w < b.x - 10) {
-    const x1 = a.x + a.w + (a.has && !a.col ? TG() : 0),
-      x2 = b.x,
+function crossEdgePath(from, to) {
+  const ay = from.y,
+    by = to.y;
+  if (from.x + from.w < to.x - 10) {
+    const x1 = from.x + from.w + (from.has && !from.col ? toggleGap() : 0),
+      x2 = to.x,
       dx = (x2 - x1) / 2;
     return 'M' + x1 + ' ' + ay + 'C' + (x1 + dx) + ' ' + ay + ' ' + (x2 - dx) + ' ' + by + ' ' + x2 + ' ' + by;
   }
-  if (b.x + b.w < a.x - 10) {
-    const x1 = a.x,
-      x2 = b.x + b.w + (b.has && !b.col ? TG() : 0),
+  if (to.x + to.w < from.x - 10) {
+    const x1 = from.x,
+      x2 = to.x + to.w + (to.has && !to.col ? toggleGap() : 0),
       dx = (x1 - x2) / 2;
     return 'M' + x1 + ' ' + ay + 'C' + (x1 - dx) + ' ' + ay + ' ' + (x2 + dx) + ' ' + by + ' ' + x2 + ' ' + by;
   }
-  const x1 = a.x + a.w,
-    x2 = b.x + b.w,
+  const x1 = from.x + from.w,
+    x2 = to.x + to.w,
     bx = Math.max(x1, x2) + 70;
   return 'M' + x1 + ' ' + ay + 'C' + bx + ' ' + ay + ' ' + bx + ' ' + by + ' ' + x2 + ' ' + by;
 }
 function drawTree() {
   reindex();
-  dcMemo.clear();
-  L = layout();
+  descendantCountCache.clear();
+  lastLayout = layoutTree();
   const selPath = new Set();
   if (UI.kind === 'node' && UI.sel) {
     selPath.add(UI.sel);
     ancestors(UI.sel).forEach(a => selPath.add(a));
   }
-  const f = filtersOn();
+  const f = filtersActive();
   let eh = '';
-  S.edges.forEach(e => {
-    if (!M.treeEdge.has(e.id)) return;
-    const pf = M.par.get(e.b) === e.a,
-      a = L.pos.get(pf ? e.a : e.b),
-      b = L.pos.get(pf ? e.b : e.a);
+  state.edges.forEach(e => {
+    if (!index.treeEdge.has(e.id)) return;
+    const pf = index.par.get(e.b) === e.a,
+      a = lastLayout.pos.get(pf ? e.a : e.b),
+      b = lastLayout.pos.get(pf ? e.b : e.a);
     if (!a || !b || a.col) return;
-    const ty = M.treeType.get(pf ? e.b : e.a);
+    const ty = index.treeType.get(pf ? e.b : e.a);
     const cls = ['edge'];
     if (ty === 'child' || ty === 'legal') cls.push('pc');
     if (ty === 'spouse') cls.push('spouse');
@@ -2913,39 +2944,39 @@ function drawTree() {
       '<path class="' +
       cls.join(' ') +
       '" d="' +
-      (b.d > a.d ? treePath(a, b) : b.d < a.d ? crossPath(a, b) : samePath(a, b)) +
+      (b.d > a.d ? forwardEdgePath(a, b) : b.d < a.d ? crossEdgePath(a, b) : sameColumnEdgePath(a, b)) +
       '"/>';
   });
-  S.edges.forEach(e => {
-    if (M.treeEdge.has(e.id) || !M.nodes.has(e.a) || !M.nodes.has(e.b)) return;
-    const ia = visAnc(e.a),
-      ib = visAnc(e.b);
+  state.edges.forEach(e => {
+    if (index.treeEdge.has(e.id) || !index.nodes.has(e.a) || !index.nodes.has(e.b)) return;
+    const ia = visibleAncestor(e.a),
+      ib = visibleAncestor(e.b);
     if (!ia || !ib || ia === ib) return;
-    const a = L.pos.get(ia),
-      b = L.pos.get(ib);
+    const a = lastLayout.pos.get(ia),
+      b = lastLayout.pos.get(ib);
     const cls = ['edge', 'x', e.type === 'child' ? 'pc' : e.type === 'descendant' ? 'desc' : e.type];
     if (e.line && lineById(e.line)) cls.push('ln-' + e.line);
-    eh += '<path class="' + cls.join(' ') + '" d="' + crossPath(a, b) + '"/>';
+    eh += '<path class="' + cls.join(' ') + '" d="' + crossEdgePath(a, b) + '"/>';
   });
-  M.cens.forEach(c => {
-    const a = L.pos.get(c[0]),
-      b = L.pos.get(c[1]);
+  index.cens.forEach(c => {
+    const a = lastLayout.pos.get(c[0]),
+      b = lastLayout.pos.get(c[1]);
     if (!a || !b || a.col) return;
     eh +=
       '<path class="edge link census" d="' +
-      (b.d > a.d ? treePath(a, b) : b.d < a.d ? crossPath(a, b) : samePath(a, b)) +
+      (b.d > a.d ? forwardEdgePath(a, b) : b.d < a.d ? crossEdgePath(a, b) : sameColumnEdgePath(a, b)) +
       '"/>';
   });
   $('#gEdges').innerHTML = eh;
   let nh = '';
-  L.vis.forEach(o => {
+  lastLayout.vis.forEach(o => {
     const n = o.n,
       dated = n.s != null,
       hit = f && itemMatches(n);
     const cls = ['nd', 'k-' + n.kind];
     if (n.genEst) cls.push('gest');
-    if (FC.has(n.id)) cls.push('fb');
-    if (FK && !(M.fam.get(UI.famFocus) || new Set()).has(n.id)) cls.push('dim');
+    if (foldedGroupOf.has(n.id)) cls.push('fb');
+    if (focusedGroupKeep && !(index.fam.get(UI.famFocus) || new Set()).has(n.id)) cls.push('dim');
     if (dated) cls.push('dated');
     if (UI.kind === 'node' && UI.sel === n.id) cls.push('sel');
     if (f && !hit) cls.push('dim');
@@ -2961,13 +2992,13 @@ function drawTree() {
       (o.y - H / 2) +
       ')"><title>' +
       esc(
-        dispName(n) +
-          (dated ? ' (' + spanText(n) + ')' : '') +
-          (M.famOf.has(n.id) && !FC.has(n.id) ? ' \u00b7 ' + famById(M.famOf.get(n.id)).name : '')
+        displayName(n) +
+          (dated ? ' (' + dateSpanText(n) + ')' : '') +
+          (index.famOf.has(n.id) && !foldedGroupOf.has(n.id) ? ' \u00b7 ' + groupById(index.famOf.get(n.id)).name : '')
       ) +
       '</title>';
-    const ftid = FC.get(n.id) || M.famOf.get(n.id),
-      ft = ftid && UI.famTint ? famById(ftid) : null;
+    const ftid = foldedGroupOf.get(n.id) || index.famOf.get(n.id),
+      ft = ftid && UI.famTint ? groupById(ftid) : null;
     const cst =
       n.color && /^#[0-9a-f]{3,8}$/i.test(n.color)
         ? ' style="stroke:color-mix(in srgb,' + n.color + ' var(--lift-inv),#fff var(--lift));stroke-width:2.2"'
@@ -2984,39 +3015,39 @@ function drawTree() {
         '" style="fill:' +
         esc(ft.color) +
         ';opacity:' +
-        (FC.has(n.id) ? 0.4 : 0.2) +
+        (foldedGroupOf.has(n.id) ? 0.4 : 0.2) +
         '"/>';
     const ins = H > 28 ? 3 : 2;
-    if (M.issueNodes.has(n.id)) g += '<text class="wb" x="' + (o.w - 4) + '" y="3">\u26a0</text>';
-    const cs = n.circles.filter(c => M.circles.has(c)).slice(0, 3);
+    if (index.issueNodes.has(n.id)) g += '<text class="wb" x="' + (o.w - 4) + '" y="3">\u26a0</text>';
+    const cs = n.circles.filter(c => index.circles.has(c)).slice(0, 3);
     cs.forEach((c, i) => {
       g +=
         '<circle cx="' +
-        DS.dx +
+        density.dx +
         '" cy="' +
-        (H / 2 + (i - (cs.length - 1) / 2) * DS.ds) +
+        (H / 2 + (i - (cs.length - 1) / 2) * density.ds) +
         '" r="' +
-        DS.dr +
+        density.dr +
         '" fill="' +
-        esc(M.circles.get(c).color) +
+        esc(index.circles.get(c).color) +
         '"/>';
     });
-    const two = dated && DS.sub;
+    const two = dated && density.sub;
     g +=
       '<text x="' +
-      DS.tx +
+      density.tx +
       '" y="' +
-      (two ? 14 : H / 2 + DS.fs * 0.34) +
+      (two ? 14 : H / 2 + density.fs * 0.34) +
       '">' +
-      esc(trunc(dispName(n), 30)) +
+      esc(truncate(displayName(n), 30)) +
       '</text>';
-    if (two) g += '<text class="sub" x="' + DS.tx + '" y="26">' + esc(spanText(n)) + '</text>';
+    if (two) g += '<text class="sub" x="' + density.tx + '" y="26">' + esc(dateSpanText(n)) + '</text>';
     g += '</g>';
     if (o.has) {
       if (o.col) {
-        const t = '+' + descCount(n.id),
-          w = 12 + t.length * DS.tfs * 0.62,
-          bh = DS.bh;
+        const t = '+' + descendantCount(n.id),
+          w = 12 + t.length * density.tfs * 0.62,
+          bh = density.bh;
         g +=
           '<g class="tg" data-tg="' +
           n.id +
@@ -3033,7 +3064,7 @@ function drawTree() {
           '"/><text x="' +
           w / 2 +
           '" y="' +
-          (bh / 2 + DS.tfs * 0.35) +
+          (bh / 2 + density.tfs * 0.35) +
           '">' +
           t +
           '</text></g>';
@@ -3042,27 +3073,27 @@ function drawTree() {
           '<g class="tg" data-tg="' +
           n.id +
           '" transform="translate(' +
-          (o.x + o.w + 4 + DS.tr) +
+          (o.x + o.w + 4 + density.tr) +
           ' ' +
           o.y +
           ')"><circle r="' +
-          DS.tr +
+          density.tr +
           '"/><text y="' +
-          DS.tfs * 0.35 +
+          density.tfs * 0.35 +
           '">−</text></g>';
     }
     nh += g;
   });
-  if (UI.cols === 'gen' && L.xs) {
-    L.xs.forEach((x, i) => {
-      if (L.widths[i])
-        nh += '<text class="colh" x="' + x + '" y="' + -(H / 2 + 9) + '">GEN ' + (i + L.minC) + '</text>';
+  if (UI.cols === 'gen' && lastLayout.xs) {
+    lastLayout.xs.forEach((x, i) => {
+      if (lastLayout.widths[i])
+        nh += '<text class="colh" x="' + x + '" y="' + -(H / 2 + 9) + '">GEN ' + (i + lastLayout.minC) + '</text>';
     });
   }
   $('#gNodes').innerHTML = nh;
-  $('#tEmpty').hidden = S.nodes.length > 0;
+  $('#tEmpty').hidden = state.nodes.length > 0;
   const bn = $('#famBanner');
-  const ff = UI.famFocus && famById(UI.famFocus);
+  const ff = UI.famFocus && groupById(UI.famFocus);
   if (ff) {
     bn.hidden = false;
     bn.innerHTML =
@@ -3072,54 +3103,54 @@ function drawTree() {
       ff.id +
       '">Show everyone</button>';
   } else bn.hidden = true;
-  renderFams();
-  applyTree();
+  renderGroupsSection();
+  applyTreeTransform();
 }
-function applyTree() {
+function applyTreeTransform() {
   const t = UI.tree;
   if (!isFinite(t.x) || !isFinite(t.y) || !isFinite(t.k) || !(t.k > 0)) {
     UI.tree = { x: 24, y: 24, k: 0.85 };
-  } else if (L) {
-    const b = treeBox(),
+  } else if (lastLayout) {
+    const b = treeViewportSize(),
       m = 90;
-    t.x = Math.max(m - L.W * t.k, Math.min(t.x, b.w - m));
-    t.y = Math.max(m - (L.H + 30) * t.k, Math.min(t.y, b.h - m));
+    t.x = Math.max(m - lastLayout.W * t.k, Math.min(t.x, b.w - m));
+    t.y = Math.max(m - (lastLayout.H + 30) * t.k, Math.min(t.y, b.h - m));
   }
   $('#vp').setAttribute('transform', 'translate(' + t.x + ' ' + t.y + ') scale(' + t.k + ')');
 }
-const treeBox = () => {
+const treeViewportSize = () => {
   const s = $('#treeSvg');
   return { w: s.clientWidth || 900, h: s.clientHeight || 600 };
 };
 function fitTree() {
-  if (!L) return;
-  const b = treeBox();
-  const k = clamp(Math.min(b.w / (L.W + 60), b.h / (L.H + 40), 1), 0.06, 1);
-  UI.tree = { k: k, x: (b.w - L.W * k) / 2, y: (b.h - L.H * k) / 2 + 0 };
-  applyTree();
+  if (!lastLayout) return;
+  const b = treeViewportSize();
+  const k = clamp(Math.min(b.w / (lastLayout.W + 60), b.h / (lastLayout.H + 40), 1), 0.06, 1);
+  UI.tree = { k: k, x: (b.w - lastLayout.W * k) / 2, y: (b.h - lastLayout.H * k) / 2 + 0 };
+  applyTreeTransform();
 }
-function centerOn(id, minK) {
-  const o = L && L.pos.get(id);
+function centerTreeOn(id, minK) {
+  const o = lastLayout && lastLayout.pos.get(id);
   if (!o) return;
-  const b = treeBox();
+  const b = treeViewportSize();
   const k = Math.max(UI.tree.k, minK || 0);
   UI.tree = { k: k, x: b.w / 2 - (o.x + o.w / 2) * k, y: b.h / 2 - o.y * k };
-  applyTree();
+  applyTreeTransform();
 }
 /* Switching a group's fold or show-only off keeps the view where the group's first starting person is, not zoomed out to everyone. */
-function centerOnGroup(fid) {
-  const f = fid && famById(fid),
-    o = f && f.origins.find(q => L && L.pos.has(q));
+function centerOnGroup(groupId) {
+  const f = groupId && groupById(groupId),
+    o = f && f.origins.find(q => lastLayout && lastLayout.pos.has(q));
   if (o) {
-    centerOn(o, 0.8);
+    centerTreeOn(o, 0.8);
     return true;
   }
   return false;
 }
 /* Highlighting a group brings the group's people on screen: zoom and move so the box around everyone currently showing fits the window.
    Highlighting already opens the folded branches that hold group members, so they are on the tree by now. Returns how many people it fitted. */
-function fitGroup(fid) {
-  const set = L && M.fam.get(fid);
+function fitGroup(groupId) {
+  const set = lastLayout && index.fam.get(groupId);
   if (!set) return 0;
   let x0 = 1e9,
     y0 = 1e9,
@@ -3127,41 +3158,41 @@ function fitGroup(fid) {
     y1 = -1e9,
     n = 0;
   set.forEach(id => {
-    const o = L.pos.get(id);
+    const o = lastLayout.pos.get(id);
     if (!o) return;
     n++;
     x0 = Math.min(x0, o.x);
     y0 = Math.min(y0, o.y);
     x1 = Math.max(x1, o.x + o.w);
-    y1 = Math.max(y1, o.y + (L.h || 40));
+    y1 = Math.max(y1, o.y + (lastLayout.h || 40));
   });
   if (!n) return 0;
-  const b = treeBox(),
+  const b = treeViewportSize(),
     pad = 36,
     k = clamp(Math.min(b.w / (x1 - x0 + pad * 2), b.h / (y1 - y0 + pad * 2), 1), 0.06, 1);
   UI.tree = { k: k, x: b.w / 2 - ((x0 + x1) / 2) * k, y: b.h / 2 - ((y0 + y1) / 2) * k };
-  applyTree();
+  applyTreeTransform();
   return n;
 }
-function zoomTree(f, cx, cy) {
-  const b = treeBox();
-  cx = cx == null ? b.w / 2 : cx;
-  cy = cy == null ? b.h / 2 : cy;
+function zoomTree(factor, centerX, centerY) {
+  const b = treeViewportSize();
+  centerX = centerX == null ? b.w / 2 : centerX;
+  centerY = centerY == null ? b.h / 2 : centerY;
   const t = UI.tree,
-    k = clamp(t.k * f, 0.06, 2.5),
+    k = clamp(t.k * factor, 0.06, 2.5),
     r = k / t.k;
-  UI.tree = { k: k, x: cx - (cx - t.x) * r, y: cy - (cy - t.y) * r };
-  applyTree();
+  UI.tree = { k: k, x: centerX - (centerX - t.x) * r, y: centerY - (centerY - t.y) * r };
+  applyTreeTransform();
 }
-function initialTree() {
+function showInitialTree() {
   reindex();
-  dcMemo.clear();
-  L = layout();
-  const b = treeBox();
-  const adam = S.nodes.find(n => n.name === 'Adam');
-  const o = adam && L.pos.get(adam.id);
-  UI.tree = { k: 0.85, x: 24, y: o ? b.h * 0.42 - o.y * 0.85 : b.h / 2 - L.H * 0.4 };
-  applyTree();
+  descendantCountCache.clear();
+  lastLayout = layoutTree();
+  const b = treeViewportSize();
+  const adam = state.nodes.find(n => n.name === 'Adam');
+  const o = adam && lastLayout.pos.get(adam.id);
+  UI.tree = { k: 0.85, x: 24, y: o ? b.h * 0.42 - o.y * 0.85 : b.h / 2 - lastLayout.H * 0.4 };
+  applyTreeTransform();
 }
 
 /* ===== src/js/tree-pointer.js ===== */
@@ -3205,7 +3236,7 @@ function initialTree() {
     if (st.moved) {
       UI.tree.x = st.tx + dx;
       UI.tree.y = st.ty + dy;
-      applyTree();
+      applyTreeTransform();
     }
   });
   const end = e => {
@@ -3217,9 +3248,9 @@ function initialTree() {
       const tg = st.target && st.target.closest && st.target.closest('[data-tg]');
       const nd = st.target && st.target.closest && st.target.closest('[data-id]');
       if (tg) toggleNode(tg.dataset.tg);
-      else if (nd) select('node', nd.dataset.id);
+      else if (nd) selectItem('node', nd.dataset.id);
       else if (UI.sel) {
-        select(null, null);
+        selectItem(null, null);
       }
     }
     if (ptrs.size === 0) st = null;
@@ -3253,7 +3284,7 @@ function initialTree() {
       }
       UI.tree.x -= dx;
       UI.tree.y -= dy;
-      applyTree();
+      applyTreeTransform();
     },
     { passive: false }
   );
@@ -3279,48 +3310,48 @@ function initialTree() {
   });
 })();
 function toggleNode(id) {
-  if (!(M.kids.get(id) || []).length) return;
+  if (!(index.kids.get(id) || []).length) return;
   /* The +N beside a folded group opens that group: its fold turns off and the branch expands. */
-  const fid = FC.get(id);
-  if (fid && !FK) {
+  const fid = foldedGroupOf.get(id);
+  if (fid && !focusedGroupKeep) {
     unfoldGroup(fid);
-    COL.delete(id);
+    collapsedIds.delete(id);
     UI.lastFam = fid;
     drawTree();
     renderRail();
-    centerOn(id, 0.8);
+    centerTreeOn(id, 0.8);
     save();
     return;
   }
-  if (COL.has(id)) COL.delete(id);
-  else COL.add(id);
+  if (collapsedIds.has(id)) collapsedIds.delete(id);
+  else collapsedIds.add(id);
   drawTree();
   save();
 }
-function groupFolded(fid) {
-  return S.famCollapsed.includes(fid) || (UI.famLevel && M.famDepth.get(fid) === UI.famLevel);
+function isGroupFolded(groupId) {
+  return state.famCollapsed.includes(groupId) || (UI.famLevel && index.famDepth.get(groupId) === UI.famLevel);
 }
-function unfoldGroup(fid) {
-  if (UI.famLevel && M.famDepth.get(fid) === UI.famLevel) {
-    S.families.forEach(f => {
-      if (f.id !== fid && M.famDepth.get(f.id) === UI.famLevel && !S.famCollapsed.includes(f.id))
-        S.famCollapsed.push(f.id);
+function unfoldGroup(groupId) {
+  if (UI.famLevel && index.famDepth.get(groupId) === UI.famLevel) {
+    state.families.forEach(f => {
+      if (f.id !== groupId && index.famDepth.get(f.id) === UI.famLevel && !state.famCollapsed.includes(f.id))
+        state.famCollapsed.push(f.id);
     });
     UI.famLevel = 0;
   }
-  S.famCollapsed = S.famCollapsed.filter(x => x !== fid);
+  state.famCollapsed = state.famCollapsed.filter(x => x !== groupId);
 }
 /* Make a person visible in the tree: open the branches above them, unfold any group folded around them, and leave show-only if it hides them. */
 function revealNode(id) {
-  ancestors(id).forEach(a => COL.delete(a));
+  ancestors(id).forEach(a => collapsedIds.delete(a));
   let ch = false;
-  (M.famAll.get(id) || []).forEach(fid => {
-    if (groupFolded(fid)) {
+  (index.famAll.get(id) || []).forEach(fid => {
+    if (isGroupFolded(fid)) {
       unfoldGroup(fid);
       ch = true;
     }
   });
-  if (UI.famFocus && !(M.fam.get(UI.famFocus) || new Set()).has(id)) {
+  if (UI.famFocus && !(index.fam.get(UI.famFocus) || new Set()).has(id)) {
     UI.famFocus = null;
     ch = true;
   }
@@ -3329,39 +3360,40 @@ function revealNode(id) {
 
 /* ===== src/js/timeline.js ===== */
 /* ---------- Timeline ---------- */
-const RH = 26,
-  BH = 18,
-  GAP = 6,
-  NEAR = 3;
-const TW = new Map();
-let _cx = null;
-function textW(s) {
-  let w = TW.get(s);
+const TIMELINE_ROW_HEIGHT = 26,
+  TIMELINE_BAR_HEIGHT = 18,
+  TIMELINE_LABEL_GAP = 6,
+  FOCUS_NEAR_HOPS = 3;
+const textWidthCache = new Map();
+let measureContext = null;
+function textWidth(text) {
+  let w = textWidthCache.get(text);
   if (w != null) return w;
-  if (TW.size > 6000) TW.clear();
-  if (!_cx) _cx = document.createElement('canvas').getContext('2d');
-  _cx.font = '500 11.5px ' + (getComputedStyle(document.body).getPropertyValue('--font-body') || 'sans-serif');
-  w = _cx.measureText(s).width;
-  TW.set(s, w);
+  if (textWidthCache.size > 6000) textWidthCache.clear();
+  if (!measureContext) measureContext = document.createElement('canvas').getContext('2d');
+  measureContext.font =
+    '500 11.5px ' + (getComputedStyle(document.body).getPropertyValue('--font-body') || 'sans-serif');
+  w = measureContext.measureText(text).width;
+  textWidthCache.set(text, w);
   return w;
 }
 /* Whether a bar of this colour needs light or dark lettering, judged from the colour as it is actually painted (theme lift included). */
-const INK = new Map();
-let _ink = null;
-function inkFor(col) {
+const inkCache = new Map();
+let inkProbe = null;
+function textColorOn(color) {
   const cs = getComputedStyle(document.documentElement),
     lift = parseFloat(cs.getPropertyValue('--lift')) || 0,
-    key = col + '|' + lift;
-  let v = INK.get(key);
+    key = color + '|' + lift;
+  let v = inkCache.get(key);
   if (v) return v;
-  if (!_ink) {
-    _ink = document.createElement('span');
-    _ink.style.cssText = 'position:absolute;visibility:hidden';
-    document.body.appendChild(_ink);
+  if (!inkProbe) {
+    inkProbe = document.createElement('span');
+    inkProbe.style.cssText = 'position:absolute;visibility:hidden';
+    document.body.appendChild(inkProbe);
   }
-  _ink.style.color = '';
-  _ink.style.color = col;
-  const m = (getComputedStyle(_ink).color || '').match(/[\d.]+/g) || [0, 0, 0];
+  inkProbe.style.color = '';
+  inkProbe.style.color = color;
+  const m = (getComputedStyle(inkProbe).color || '').match(/[\d.]+/g) || [0, 0, 0];
   const ch = [0, 1, 2].map(i => {
     let c = (+m[i] || 0) / 255;
     c = c * (1 - lift / 100) + lift / 100;
@@ -3369,33 +3401,33 @@ function inkFor(col) {
   });
   const L = 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
   v = L < 0.4 ? '#fff' : '#14202a';
-  if (INK.size > 400) INK.clear();
-  INK.set(key, v);
+  if (inkCache.size > 400) inkCache.clear();
+  inkCache.set(key, v);
   return v;
 }
-function ganttItems() {
+function timelineItems() {
   const out = [];
   const fk = UI.tlFocusK,
     fid = UI.tlFocus;
-  S.nodes.forEach(n => {
+  state.nodes.forEach(n => {
     const f = fk === 'node' && n.id === fid;
     if (n.s != null && (f || (UI.showNodes && itemMatches(n)))) out.push({ k: 'node', it: n });
   });
-  S.events.forEach(e => {
+  state.events.forEach(e => {
     const f = fk === 'event' && e.id === fid;
     if (e.s != null && (f || (UI.showEvents && itemMatches(e)))) out.push({ k: 'event', it: e });
   });
   return out;
 }
 /* One bar or diamond with its name. The name sits inside the bar when it fits, otherwise just after it. a..b is the space it takes up. */
-function tlBox(x, X) {
-  const it = x.it,
-    x1 = X(it.s),
+function timelineBox(entry, xOf) {
+  const it = entry.it,
+    x1 = xOf(it.s),
     has2 = it.e != null && it.e > it.s,
-    x2 = has2 ? X(it.e) : x1,
-    nm = (x.k === 'node' && M.issueNodes && M.issueNodes.has(it.id) ? '\u26a0 ' : '') + (it.name || ''),
-    tw = textW(nm);
-  const o = { k: x.k, it: it, nm: nm, x1: x1, x2: x2, has2: has2, tw: tw, row: 0, dim: false };
+    x2 = has2 ? xOf(it.e) : x1,
+    nm = (entry.k === 'node' && index.issueNodes && index.issueNodes.has(it.id) ? '\u26a0 ' : '') + (it.name || ''),
+    tw = textWidth(nm);
+  const o = { k: entry.k, it: it, nm: nm, x1: x1, x2: x2, has2: has2, tw: tw, row: 0, dim: false };
   if (has2) {
     o.w = Math.max(3, x2 - x1);
     const f = Math.min(0.45 * o.w, 60) * 0.8;
@@ -3412,21 +3444,21 @@ function tlBox(x, X) {
   return o;
 }
 /* Shared rows: items are laid left to right and each takes the first row where it (and its name) does not touch the one before. */
-function packRows(list) {
+function packRows(boxes) {
   const ends = [];
-  list.forEach(o => {
+  boxes.forEach(o => {
     let r = 0;
-    while (r < ends.length && ends[r] + GAP > o.a) r++;
+    while (r < ends.length && ends[r] + TIMELINE_LABEL_GAP > o.a) r++;
     ends[r] = o.b;
     o.row = r;
   });
   return ends.length;
 }
 /* Everyone's closeness to the focused person, counted in connections. */
-function hopsFrom(id) {
+function connectionHopsFrom(id) {
   const adj = new Map();
-  S.edges.forEach(e => {
-    if (!M.nodes.has(e.a) || !M.nodes.has(e.b)) return;
+  state.edges.forEach(e => {
+    if (!index.nodes.has(e.a) || !index.nodes.has(e.b)) return;
     (adj.get(e.a) || adj.set(e.a, []).get(e.a)).push(e.b);
     (adj.get(e.b) || adj.set(e.b, []).get(e.b)).push(e.a);
   });
@@ -3444,23 +3476,23 @@ function hopsFrom(id) {
 }
 /* Focus: the person sits in the middle row. People and events that share their years go in the rows above and below, nearest first.
    Everything else fills the middle row beside them, then rows further out. Anything with no overlap and no close relation is faded. */
-function focusLayout(boxes, W) {
+function focusTimelineLayout(boxes, width) {
   const F = boxes.find(o => o.k === UI.tlFocusK && o.it.id === UI.tlFocus);
   if (!F) return null;
   const fs = F.it.s,
     fe = F.has2 ? F.it.e : F.it.s,
-    hops = F.k === 'node' ? hopsFrom(F.it.id) : null;
+    hops = F.k === 'node' ? connectionHopsFrom(F.it.id) : null;
   /* An event has no connections, so what it shares with others (a circle or a tag) stands in for closeness. */
   const shares = it =>
     (it.circles || []).some(c => (F.it.circles || []).includes(c)) ||
     (it.tags || []).some(t => (F.it.tags || []).includes(t));
-  const rest = boxes.filter(o => o !== F && o.b > -W && o.a < 2 * W);
+  const rest = boxes.filter(o => o !== F && o.b > -width && o.a < 2 * width);
   rest.forEach(o => {
     const s = o.it.s,
       e = o.has2 ? o.it.e : o.it.s;
     o.ov = s <= fe && e >= fs;
     o.hop = hops ? (o.k === 'node' ? (hops.has(o.it.id) ? hops.get(o.it.id) : 99) : 99) : shares(o.it) ? 1 : 99;
-    o.near = o.hop <= NEAR;
+    o.near = o.hop <= FOCUS_NEAR_HOPS;
     o.dim = !o.ov && !o.near;
     o.gap = o.ov ? 0 : Math.min(Math.abs(s - fe), Math.abs(e - fs));
     o.inLife = o.k === 'event' && o.it.s >= fs && o.it.s <= fe;
@@ -3470,7 +3502,7 @@ function focusLayout(boxes, W) {
   const occ = new Map();
   const fits = (r, o) => {
     const l = occ.get(r);
-    return !l || !l.some(p => o.a < p.b + GAP && o.b + GAP > p.a);
+    return !l || !l.some(p => o.a < p.b + TIMELINE_LABEL_GAP && o.b + TIMELINE_LABEL_GAP > p.a);
   };
   const put = (r, o) => {
     o.row = r;
@@ -3510,29 +3542,29 @@ function lineageOrder() {
       const id = st.pop();
       if (idx.has(id)) continue;
       idx.set(id, n++);
-      const k = M.kids.get(id) || [];
+      const k = index.kids.get(id) || [];
       for (let i = k.length - 1; i >= 0; i--) push(k[i]);
     }
   };
-  S.nodes
-    .filter(x => !M.par.has(x.id))
+  state.nodes
+    .filter(x => !index.par.has(x.id))
     .forEach(x => {
       push(x.id);
       run();
     });
-  S.nodes.forEach(x => {
+  state.nodes.forEach(x => {
     push(x.id);
     run();
   });
   return idx;
 }
-function buildRows() {
-  const items = ganttItems();
+function buildTimelineGroups() {
+  const items = timelineItems();
   const by = UI.group;
   let groups = [];
   if (by === 'none') groups = [{ key: 'all', name: '', items: items }];
   else if (by === 'lane') {
-    const names = S.lanes.slice();
+    const names = state.lanes.slice();
     items.forEach(x => {
       const l = x.it.lane || 'Unsorted';
       if (!names.includes(l)) names.push(l);
@@ -3543,7 +3575,7 @@ function buildRows() {
       items: items.filter(x => (x.it.lane || 'Unsorted') === nm),
     }));
   } else if (by === 'circle') {
-    groups = S.circles.map(c => ({
+    groups = state.circles.map(c => ({
       key: 'c:' + c.id,
       name: c.name,
       color: c.color,
@@ -3552,8 +3584,8 @@ function buildRows() {
     groups.push({ key: 'c:none', name: 'No circle', items: items.filter(x => !x.it.circles.length) });
   } else if (by === 'group') {
     const kids = new Map();
-    S.families.forEach(f => {
-      const pr = M.famParent.get(f.id) || '';
+    state.families.forEach(f => {
+      const pr = index.famParent.get(f.id) || '';
       (kids.get(pr) || kids.set(pr, []).get(pr)).push(f);
     });
     const order = [];
@@ -3567,9 +3599,13 @@ function buildRows() {
       key: 'f:' + f.id,
       name: f.name,
       color: f.color,
-      items: items.filter(x => x.k === 'node' && M.famOf.get(x.it.id) === f.id),
+      items: items.filter(x => x.k === 'node' && index.famOf.get(x.it.id) === f.id),
     }));
-    groups.push({ key: 'f:none', name: 'No group', items: items.filter(x => x.k !== 'node' || !M.famOf.has(x.it.id)) });
+    groups.push({
+      key: 'f:none',
+      name: 'No group',
+      items: items.filter(x => x.k !== 'node' || !index.famOf.has(x.it.id)),
+    });
   } else if (by === 'lineage') {
     const idx = lineageOrder();
     const ord = items.slice().sort((a, b) => {
@@ -3582,32 +3618,34 @@ function buildRows() {
   groups = groups.filter(g => g.items.length);
   return { groups: groups, total: items.length, items: items };
 }
-function niceStep(raw) {
+function niceAxisStep(raw) {
   const steps = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000];
   return steps.find(s => s >= raw) || 1000;
 }
-const tlLabel = t => (t < 0 ? -t + ' BCE' : t === 0 ? '1 CE' : t + ' CE');
-function tlNote(msg) {
-  UI.tlMsg = msg;
-  drawGantt();
-  clearTimeout(tlNote.t);
-  tlNote.t = setTimeout(() => {
+const axisYearLabel = t => (t < 0 ? -t + ' BCE' : t === 0 ? '1 CE' : t + ' CE');
+function showTimelineMessage(message) {
+  UI.tlMsg = message;
+  drawTimeline();
+  clearTimeout(showTimelineMessage.t);
+  showTimelineMessage.t = setTimeout(() => {
     UI.tlMsg = '';
-    if (UI.view === 'timeline') drawGantt();
+    if (UI.view === 'timeline') drawTimeline();
   }, 4500);
 }
-function tlFocusOn(id, kind) {
+function focusTimelineOn(id, kind) {
   kind = kind === 'event' ? 'event' : 'node';
-  const n = (kind === 'event' ? M.events : M.nodes).get(id);
+  const n = (kind === 'event' ? index.events : index.nodes).get(id);
   if (!n) return;
   if (UI.tlFocus === id) {
     UI.tlFocus = null;
-    drawGantt();
-    renderInsp();
+    drawTimeline();
+    renderInspector();
     return;
   }
   if (n.s == null) {
-    tlNote(n.name + ' has no start year, so there is nothing to centre the timeline on. Give them a date first.');
+    showTimelineMessage(
+      n.name + ' has no start year, so there is nothing to centre the timeline on. Give them a date first.'
+    );
     return;
   }
   const fs = n.s,
@@ -3619,25 +3657,25 @@ function tlFocusOn(id, kind) {
   UI.tlFocusK = kind;
   UI.tl = { t0: fs - pad, t1: fe + pad };
   UI.tlScroll = true;
-  drawGantt();
-  renderInsp();
+  drawTimeline();
+  renderInspector();
 }
 /* Connections drawn between bars: an arrow from parent to child, a red line between spouses, a faint dotted line for other links.
    By default only the selected person's connections (and the focused person's close ones) show. "All connections" shows every one. */
-function tlArrows(place, W, fo) {
+function timelineConnections(placed, width, focus) {
   const bm = new Map();
-  place.forEach(o => {
+  placed.forEach(o => {
     if (o.k === 'node') bm.set(o.it.id, o);
   });
   const sel = UI.kind === 'node' && UI.sel && bm.has(UI.sel) ? UI.sel : null,
-    F = fo && UI.tlFocusK === 'node' ? UI.tlFocus : null;
+    F = focus && UI.tlFocusK === 'node' ? UI.tlFocus : null;
   let out = '',
     n = 0;
   const L = o => (o.has2 ? o.x1 : o.x1 - 7),
     Rr = o => (o.has2 ? o.x2 : o.x1 + 7),
-    cy = o => o.y + RH / 2,
-    hh = o => (o.has2 ? BH / 2 : 7);
-  S.edges.forEach(e => {
+    cy = o => o.y + TIMELINE_ROW_HEIGHT / 2,
+    hh = o => (o.has2 ? TIMELINE_BAR_HEIGHT / 2 : 7);
+  state.edges.forEach(e => {
     const A = bm.get(e.a),
       B = bm.get(e.b);
     if (!A || !B || A === B) return;
@@ -3646,8 +3684,8 @@ function tlArrows(place, W, fo) {
       const near = F && !A.dim && !B.dim && (A.focus || B.focus || A.near || B.near);
       if (!hit && !near) return;
     }
-    if (Math.max(Rr(A), Rr(B)) < -20 || Math.min(L(A), L(B)) > W + 20) return;
-    const fs = UI.famFocus ? M.fam.get(UI.famFocus) || new Set() : null,
+    if (Math.max(Rr(A), Rr(B)) < -20 || Math.min(L(A), L(B)) > width + 20) return;
+    const fs = UI.famFocus ? index.fam.get(UI.famFocus) || new Set() : null,
       ty = e.type,
       ln = e.line && lineById(e.line) ? ' ln-' + e.line : '',
       dim = A.dim || B.dim || (fs && (!fs.has(A.it.id) || !fs.has(B.it.id))) ? ' dim' : '';
@@ -3703,15 +3741,16 @@ function tlArrows(place, W, fo) {
       : ty === 'spouse'
         ? 'edge spouse' + ln + dim
         : 'edge link' + ln + dim;
-    const bad = M.issueEdges && M.issueEdges.has(e.id);
+    const bad = index.issueEdges && index.issueEdges.has(e.id);
     let st = '';
     if (arrow && !ln) {
-      const o = S.lineStyles[ty === 'descendant' ? 'desc' : 'pc'];
-      if (!(o && hexOk(o.color))) st = ' style="stroke:var(--ink);opacity:.7"';
+      const o = state.lineStyles[ty === 'descendant' ? 'desc' : 'pc'];
+      if (!(o && isHexColor(o.color))) st = ' style="stroke:var(--ink);opacity:.7"';
     }
     if (ty === 'spouse' && !ln) {
-      const o = S.lineStyles.spouse;
-      st = ' style="stroke:' + (o && hexOk(o.color) ? o.color : '#d64545') + ';stroke-dasharray:none;stroke-width:2"';
+      const o = state.lineStyles.spouse;
+      st =
+        ' style="stroke:' + (o && isHexColor(o.color) ? o.color : '#d64545') + ';stroke-dasharray:none;stroke-width:2"';
     }
     if (bad) st = ' style="stroke:var(--warn);stroke-dasharray:4 3;stroke-width:2;opacity:1"';
     out += '<path class="' + cls + '"' + st + ' d="' + d + '"/>';
@@ -3728,11 +3767,11 @@ function tlArrows(place, W, fo) {
   });
   return out ? '<g class="tl-ar">' + out + '</g>' : '';
 }
-function drawGantt() {
+function drawTimeline() {
   const wrap = $('#gwrap');
   const W = Math.max(200, wrap.clientWidth || 700);
-  if (UI.tlFocus && !(UI.tlFocusK === 'event' ? M.events : M.nodes).has(UI.tlFocus)) UI.tlFocus = null;
-  const { groups, total, items } = buildRows();
+  if (UI.tlFocus && !(UI.tlFocusK === 'event' ? index.events : index.nodes).has(UI.tlFocus)) UI.tlFocus = null;
+  const { groups, total, items } = buildTimelineGroups();
   const t0 = UI.tl.t0,
     t1 = UI.tl.t1,
     span = t1 - t0;
@@ -3744,16 +3783,16 @@ function drawGantt() {
     hdrs = [],
     fo = null; /* place: boxes with .row and .y */
   if (UI.tlFocus) {
-    fo = focusLayout(
-      items.map(x => tlBox(x, X)),
+    fo = focusTimelineLayout(
+      items.map(x => timelineBox(x, X)),
       W
     );
     if (fo) {
-      const R = Math.max(-fo.lo, fo.hi, Math.ceil(vh / 2 / RH) + 1);
+      const R = Math.max(-fo.lo, fo.hi, Math.ceil(vh / 2 / TIMELINE_ROW_HEIGHT) + 1);
       fo.R = R;
       rowsN = 2 * R + 1;
       fo.boxes.forEach(o => {
-        o.y = (R + o.row) * RH;
+        o.y = (R + o.row) * TIMELINE_ROW_HEIGHT;
       });
       place = fo.boxes;
     }
@@ -3763,11 +3802,11 @@ function drawGantt() {
     groups.forEach(g => {
       const hd = UI.group !== 'none' && UI.group !== 'lineage';
       if (hd) {
-        hdrs.push({ g: g, y: r0 * RH });
+        hdrs.push({ g: g, y: r0 * TIMELINE_ROW_HEIGHT });
         r0++;
       }
       if (hd && UI.gc[g.key]) return;
-      let bs = g.items.map(x => tlBox(x, X)),
+      let bs = g.items.map(x => timelineBox(x, X)),
         n;
       if (UI.group === 'lineage') {
         n = bs.length;
@@ -3780,15 +3819,15 @@ function drawGantt() {
         n = packRows(bs);
       }
       bs.forEach(o => {
-        o.y = (r0 + o.row) * RH;
+        o.y = (r0 + o.row) * TIMELINE_ROW_HEIGHT;
         place.push(o);
       });
       r0 += n;
     });
     rowsN = Math.max(r0, 1);
   }
-  const Hh = rowsN * RH;
-  const step = niceStep(span / (W / 105));
+  const Hh = rowsN * TIMELINE_ROW_HEIGHT;
+  const step = niceAxisStep(span / (W / 105));
   let grid = '',
     axis = '';
   for (let t = Math.ceil(t0 / step) * step; t <= t1; t += step) {
@@ -3802,7 +3841,7 @@ function drawGantt() {
       '" y1="22" y2="34"/><text class="g-ax" x="' +
       (+x + 4) +
       '" y="18">' +
-      tlLabel(t) +
+      axisYearLabel(t) +
       '</text>';
   }
   let marks = '';
@@ -3839,11 +3878,11 @@ function drawGantt() {
       '" height="' +
       Hh +
       '"/><rect class="g-mid" x="0" y="' +
-      fo.R * RH +
+      fo.R * TIMELINE_ROW_HEIGHT +
       '" width="' +
       W +
       '" height="' +
-      RH +
+      TIMELINE_ROW_HEIGHT +
       '"/>';
   }
   hdrs.forEach(h => {
@@ -3855,13 +3894,15 @@ function drawGantt() {
       '" width="' +
       W +
       '" height="' +
-      RH +
+      TIMELINE_ROW_HEIGHT +
       '"/>' +
-      (h.g.color ? '<circle cx="14" cy="' + (h.y + RH / 2) + '" r="4" style="fill:' + esc(h.g.color) + '"/>' : '') +
+      (h.g.color
+        ? '<circle cx="14" cy="' + (h.y + TIMELINE_ROW_HEIGHT / 2) + '" r="4" style="fill:' + esc(h.g.color) + '"/>'
+        : '') +
       '<text class="g-gt" x="' +
       (h.g.color ? 24 : 10) +
       '" y="' +
-      (h.y + RH / 2 + 4) +
+      (h.y + TIMELINE_ROW_HEIGHT / 2 + 4) +
       '">' +
       (UI.gc[h.g.key] ? '▸ ' : '▾ ') +
       esc(h.g.name) +
@@ -3870,18 +3911,18 @@ function drawGantt() {
       '</tspan></text></g>';
   });
   const selId = UI.sel,
-    famSet = UI.famFocus ? M.fam.get(UI.famFocus) || new Set() : null;
+    famSet = UI.famFocus ? index.fam.get(UI.famFocus) || new Set() : null;
   place.forEach(o => {
     const it = o.it,
       y = o.y,
-      cy = y + RH / 2,
-      col = esc(colorOf(it));
+      cy = y + TIMELINE_ROW_HEIGHT / 2,
+      col = esc(itemColor(it));
     if (o.b < -20 || o.a > W + 20) return;
     const cls =
       (o.dim || (famSet && !famSet.has(it.id)) ? ' dim' : '') +
       (selId === it.id ? ' sel' : '') +
       (o.focus ? ' foc' : '') +
-      (o.k === 'node' && M.issueNodes.has(it.id) ? ' warn' : '');
+      (o.k === 'node' && index.issueNodes.has(it.id) ? ' warn' : '');
     const data = ' data-k="' + o.k + '" data-id="' + it.id + '"';
     if (!o.has2) {
       const est = it.sEst,
@@ -3954,16 +3995,16 @@ function drawGantt() {
       '" x="' +
       x1 +
       '" y="' +
-      (y + (RH - BH) / 2) +
+      (y + (TIMELINE_ROW_HEIGHT - TIMELINE_BAR_HEIGHT) / 2) +
       '" width="' +
       w +
       '" height="' +
-      BH +
+      TIMELINE_BAR_HEIGHT +
       '" rx="3"/>' +
       '<text class="g-nm ' +
       (o.inside ? 'in' : 'out') +
       '"' +
-      (o.inside ? ' style="fill:' + inkFor(colorOf(it)) + '"' : '') +
+      (o.inside ? ' style="fill:' + textColorOn(itemColor(it)) + '"' : '') +
       ' x="' +
       tx +
       '" y="' +
@@ -3975,7 +4016,7 @@ function drawGantt() {
   const chart = $('#gchart');
   chart.setAttribute('viewBox', '0 0 ' + W + ' ' + Hh);
   chart.setAttribute('height', Hh);
-  chart.innerHTML = '<defs>' + defs + '</defs>' + bands + grid + marks + tlArrows(place, W, fo) + shapes;
+  chart.innerHTML = '<defs>' + defs + '</defs>' + bands + grid + marks + timelineConnections(place, W, fo) + shapes;
   const lk = $('#btnLinks');
   if (lk) {
     lk.classList.toggle('on', UI.tlLinks);
@@ -3987,10 +4028,10 @@ function drawGantt() {
   $('#ghead').style.paddingRight = Math.max(0, body.offsetWidth - body.clientWidth) + 'px';
   if (fo && UI.tlScroll) {
     UI.tlScroll = false;
-    body.scrollTop = Math.max(0, fo.R * RH + RH / 2 - vh / 2);
+    body.scrollTop = Math.max(0, fo.R * TIMELINE_ROW_HEIGHT + TIMELINE_ROW_HEIGHT / 2 - vh / 2);
   }
   const bn = $('#tlBanner'),
-    F = UI.tlFocus && (UI.tlFocusK === 'event' ? M.events : M.nodes).get(UI.tlFocus);
+    F = UI.tlFocus && (UI.tlFocusK === 'event' ? index.events : index.nodes).get(UI.tlFocus);
   bn.removeAttribute('data-act');
   bn.removeAttribute('title');
   bn.classList.remove('min');
@@ -4011,16 +4052,16 @@ function drawGantt() {
       : '<button class="bn-tg" data-act="tl-bn" aria-expanded="true" aria-label="Shrink this message to one line"><span class="chev" aria-hidden="true">▴</span></button>Centred on <b>' +
         esc(F.name) +
         '</b> <span class="sub">' +
-        esc(spanText(F)) +
+        esc(dateSpanText(F)) +
         '</span><span class="sub">Faded: no shared years and not closely related</span><button class="btn sm" data-act="tl-unfocus">Show everyone</button>';
-  } else if (UI.famFocus && M.famById.has(UI.famFocus)) {
-    const gf = M.famById.get(UI.famFocus);
+  } else if (UI.famFocus && index.famById.has(UI.famFocus)) {
+    const gf = index.famById.get(UI.famFocus);
     bn.hidden = false;
     bn.innerHTML =
       'Highlighting <b>' +
       esc(gf.name) +
       '</b> <span class="sub">' +
-      (M.fam.get(gf.id) || new Set()).size +
+      (index.fam.get(gf.id) || new Set()).size +
       ' people. Everyone else is faded.</span><button class="btn sm" data-act="fam-focus" data-id="' +
       gf.id +
       '">Show everyone</button>';
@@ -4037,13 +4078,18 @@ function drawGantt() {
     d.style.position = 'absolute';
     d.style.inset = '0';
   }
-  const dated = S.nodes.filter(n => n.s != null).length;
+  const dated = state.nodes.filter(n => n.s != null).length;
   $('#gcount').textContent =
-    dated + ' of ' + S.nodes.length + ' people and ' + S.events.filter(e => e.s != null).length + ' events have dates';
+    dated +
+    ' of ' +
+    state.nodes.length +
+    ' people and ' +
+    state.events.filter(e => e.s != null).length +
+    ' events have dates';
 }
-const tlBounds = () => {
+const datedYearRange = () => {
   const ps = [];
-  S.nodes.concat(S.events).forEach(i => {
+  state.nodes.concat(state.events).forEach(i => {
     if (i.s != null) {
       ps.push(i.s);
       if (i.e != null) ps.push(i.e);
@@ -4051,29 +4097,29 @@ const tlBounds = () => {
   });
   return ps.length ? [Math.min.apply(null, ps), Math.max.apply(null, ps)] : [-4026, TODAY];
 };
-function fitData() {
-  const b = tlBounds();
+function fitTimelineToData() {
+  const b = datedYearRange();
   const pad = Math.max(20, (b[1] - b[0]) * 0.04);
   UI.tl = { t0: b[0] - pad, t1: b[1] + pad + (b[1] - b[0]) * 0.02 };
 }
-function zoomTl(f, cxp) {
+function zoomTimeline(factor, centerPx) {
   const W = $('#gwrap').clientWidth || 700,
     t = UI.tl,
     span = t.t1 - t.t0;
-  const c = cxp == null ? W / 2 : cxp;
+  const c = centerPx == null ? W / 2 : centerPx;
   const pivot = t.t0 + (c / W) * span;
-  const ns = clamp(span / f, 15, 6800);
+  const ns = clamp(span / factor, 15, 6800);
   let a = pivot - (c / W) * ns;
   a = clamp(a, -4600, 2200 - ns);
   UI.tl = { t0: a, t1: a + ns };
-  drawGantt();
+  drawTimeline();
 }
-function panTl(dt) {
+function panTimeline(years) {
   const t = UI.tl,
     span = t.t1 - t.t0;
-  let a = clamp(t.t0 + dt, -4600, 2200 - span);
+  let a = clamp(t.t0 + years, -4600, 2200 - span);
   UI.tl = { t0: a, t1: a + span };
-  drawGantt();
+  drawTimeline();
 }
 (function () {
   const wrap = $('#gwrap');
@@ -4098,7 +4144,7 @@ function panTl(dt) {
       const p = Array.from(ptrs.values());
       const d = Math.abs(p[0].x - p[1].x) || 1;
       const r = wrap.getBoundingClientRect();
-      zoomTl(d / pinch.d, (p[0].x + p[1].x) / 2 - r.left);
+      zoomTimeline(d / pinch.d, (p[0].x + p[1].x) / 2 - r.left);
       pinch.d = d;
       return;
     }
@@ -4113,11 +4159,11 @@ function panTl(dt) {
           span = UI.tl.t1 - UI.tl.t0;
         let a = clamp(st.t0 - (dx / W) * span, -4600, 2200 - span);
         UI.tl = { t0: a, t1: a + span };
-        drawGantt();
+        drawTimeline();
       }
       return;
     }
-    tipFor(e);
+    showTooltipFor(e);
   });
   const end = e => {
     if (!ptrs.has(e.pointerId)) return;
@@ -4128,10 +4174,10 @@ function panTl(dt) {
       const gh = st.target.closest && st.target.closest('[data-gkey]');
       if (gh) {
         UI.gc[gh.dataset.gkey] = !UI.gc[gh.dataset.gkey];
-        drawGantt();
+        drawTimeline();
       } else {
         const el = st.target.closest && st.target.closest('[data-id]');
-        if (el) select(el.dataset.k, el.dataset.id);
+        if (el) selectItem(el.dataset.k, el.dataset.id);
       }
     }
     if (ptrs.size === 0) st = null;
@@ -4151,7 +4197,7 @@ function panTl(dt) {
     const r = wrap.getBoundingClientRect();
     const f = e.scale / gk;
     gk = e.scale;
-    if (isFinite(f) && f > 0) zoomTl(f, e.clientX - r.left);
+    if (isFinite(f) && f > 0) zoomTimeline(f, e.clientX - r.left);
   });
   wrap.addEventListener('gestureend', e => {
     e.preventDefault();
@@ -4162,24 +4208,24 @@ function panTl(dt) {
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
         const r = wrap.getBoundingClientRect();
-        zoomTl(Math.exp(-clamp(e.deltaY, -40, 40) * 0.012), e.clientX - r.left);
+        zoomTimeline(Math.exp(-clamp(e.deltaY, -40, 40) * 0.012), e.clientX - r.left);
       } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
         e.preventDefault();
         const W = wrap.clientWidth || 700;
-        panTl(((e.deltaX || e.deltaY) / W) * (UI.tl.t1 - UI.tl.t0));
+        panTimeline(((e.deltaX || e.deltaY) / W) * (UI.tl.t1 - UI.tl.t0));
       }
     },
     { passive: false }
   );
 })();
-function tipFor(e) {
+function showTooltipFor(e) {
   const el = e.target.closest && e.target.closest('[data-id]');
   const tip = $('#tip');
   if (!el || !el.dataset.k) {
     tip.hidden = true;
     return;
   }
-  const it = (el.dataset.k === 'event' ? M.events : M.nodes).get(el.dataset.id);
+  const it = (el.dataset.k === 'event' ? index.events : index.nodes).get(el.dataset.id);
   if (!it) {
     tip.hidden = true;
     return;
@@ -4188,8 +4234,8 @@ function tipFor(e) {
     '<b>' +
     esc(it.name) +
     '</b><small>' +
-    esc(spanText(it)) +
-    (durText(it) ? ' · ' + durText(it) : '') +
+    esc(dateSpanText(it)) +
+    (durationText(it) ? ' · ' + durationText(it) : '') +
     '</small>' +
     (it.lane ? '<small>' + esc(it.lane) + '</small>' : '');
   tip.hidden = false;
@@ -4200,7 +4246,7 @@ function tipFor(e) {
 
 /* ===== src/js/selection.js ===== */
 /* ---------- Selection ---------- */
-function select(kind, id, reveal) {
+function selectItem(kind, id, reveal) {
   if (UI.sel !== id) UI.along = [];
   UI.sel = id;
   UI.kind = kind;
@@ -4211,50 +4257,51 @@ function select(kind, id, reveal) {
     rc = revealNode(id);
   }
   renderCanvas();
-  renderInsp();
+  renderInspector();
   if (rc) renderRail();
-  if (kind === 'node' && reveal && UI.view === 'tree') centerOn(id, 0.8);
-  if (id && narrow('(max-width:1180px)')) document.body.classList.add('insp-open');
+  if (kind === 'node' && reveal && UI.view === 'tree') centerTreeOn(id, 0.8);
+  if (id && matchesMedia('(max-width:1180px)')) document.body.classList.add('insp-open');
   else document.body.classList.remove('insp-open');
 }
 
 /* ===== src/js/rail.js ===== */
 /* ---------- Rail ---------- */
-const TAGPAL = ['#2a9d8f', '#c8553d', '#4a7fd0', '#b98a12', '#8c5bc2', '#5b9a3c', '#c2407f', '#d9622b'];
-function catColor(c) {
+const TAG_CATEGORY_PALETTE = ['#2a9d8f', '#c8553d', '#4a7fd0', '#b98a12', '#8c5bc2', '#5b9a3c', '#c2407f', '#d9622b'];
+function tagCategoryColor(category) {
   let h = 0;
-  for (const ch of c || '') h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return TAGPAL[h % TAGPAL.length];
+  for (const ch of category || '') h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return TAG_CATEGORY_PALETTE[h % TAG_CATEGORY_PALETTE.length];
 }
-const BUILTIN = [
+const BUILTIN_LINES = [
   ['pc', 'Parent to child', 'var(--edge)', '#9fb2bc', 'none', 1.5],
   ['spouse', 'Spouse', 'var(--spouse)', '#c0507f', '5 4', 1.5],
   ['desc', 'Descendant (generations skipped)', 'var(--edge)', '#9fb2bc', '13 5', 1.5],
   ['link', 'Other link', 'var(--link)', '#7a8b96', '2 4', 1.5],
   ['anc', 'Parent of a married-in person', 'var(--faint)', '#9aa8b0', '9 3 2 3', 1.5],
 ];
-const DASHES = { solid: 'none', dashed: '8 5', dotted: '1.5 5', dashdot: '9 3 2 3', long: '14 6' };
-const LINECOL = ['#2f9e44', '#2f8fd8', '#c0507f', '#d08a1e', '#7b5fc4', '#1f9d99', '#c4533a', '#6b8e23'];
-const hexOk = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
-const lineById = id => S.lineTypes.find(l => l.id === id);
+const DASH_PATTERNS = { solid: 'none', dashed: '8 5', dotted: '1.5 5', dashdot: '9 3 2 3', long: '14 6' };
+const LINE_PALETTE = ['#2f9e44', '#2f8fd8', '#c0507f', '#d08a1e', '#7b5fc4', '#1f9d99', '#c4533a', '#6b8e23'];
+const isHexColor = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
+const lineById = id => state.lineTypes.find(l => l.id === id);
 /* Every connection can carry a named line. Without one it takes the default look for its kind of connection. */
 function applyLineStyles() {
   let css = '';
-  BUILTIN.forEach(l => {
-    const o = S.lineStyles[l[0]];
+  BUILTIN_LINES.forEach(l => {
+    const o = state.lineStyles[l[0]];
     if (!o) return;
-    const col = hexOk(o.color) ? '.edge.' + l[0] + '{stroke:' + o.color + '}' : '';
-    const da = o.dash && DASHES[o.dash] ? '.edge.' + l[0] + '{stroke-dasharray:' + DASHES[o.dash] + '}' : '';
+    const col = isHexColor(o.color) ? '.edge.' + l[0] + '{stroke:' + o.color + '}' : '';
+    const da =
+      o.dash && DASH_PATTERNS[o.dash] ? '.edge.' + l[0] + '{stroke-dasharray:' + DASH_PATTERNS[o.dash] + '}' : '';
     css += col + da;
   });
-  S.lineTypes.forEach(l => {
+  state.lineTypes.forEach(l => {
     css +=
       '.edge.ln-' +
       l.id +
       '{stroke:' +
       l.color +
       ';stroke-dasharray:' +
-      (DASHES[l.dash] || 'none') +
+      (DASH_PATTERNS[l.dash] || 'none') +
       '}.edge.ln-' +
       l.id +
       ':not(.hl){stroke-width:' +
@@ -4269,10 +4316,10 @@ function applyLineStyles() {
   }
   st.textContent = css;
 }
-function lineUse() {
+function lineUsageCounts() {
   const u = {};
-  S.edges.forEach(e => {
-    if (!(M.nodes.has(e.a) && M.nodes.has(e.b))) return;
+  state.edges.forEach(e => {
+    if (!(index.nodes.has(e.a) && index.nodes.has(e.b))) return;
     if (e.line) u['L' + e.line] = (u['L' + e.line] || 0) + 1;
     const k =
       e.type === 'child' || e.type === 'legal'
@@ -4286,20 +4333,20 @@ function lineUse() {
               : null;
     if (k) u[k] = (u[k] || 0) + 1;
   });
-  M.treeType.forEach(t => {
+  index.treeType.forEach(t => {
     if (t === 'reverse') u.anc = (u.anc || 0) + 1;
   });
   return u;
 }
-const lineSvg = (col, da, w) =>
+const lineSample = (color, dashArray, width) =>
   '<svg viewBox="0 0 34 8" aria-hidden="true"><line x1="1" y1="4" x2="33" y2="4" style="stroke:' +
-  col +
+  color +
   ';stroke-width:' +
-  w +
+  width +
   ';stroke-dasharray:' +
-  da +
+  dashArray +
   ';stroke-linecap:round"/></svg>';
-const DASHOPTS = [
+const DASH_OPTIONS = [
   ['solid', 'Solid'],
   ['dashed', 'Dashed'],
   ['dotted', 'Dotted'],
@@ -4307,17 +4354,17 @@ const DASHOPTS = [
   ['long', 'Long dash'],
 ];
 function renderLegend() {
-  if (!M || !M.treeType) return;
-  const u = lineUse();
+  if (!index || !index.treeType) return;
+  const u = lineUsageCounts();
   let h = '';
-  BUILTIN.forEach(l => {
+  BUILTIN_LINES.forEach(l => {
     if (l[0] !== 'pc' && !u[l[0]] && UI.editLine !== l[0]) return;
-    const o = S.lineStyles[l[0]] || {};
-    const col = hexOk(o.color) ? o.color : l[2];
-    const da = o.dash && DASHES[o.dash] ? DASHES[o.dash] : l[4];
+    const o = state.lineStyles[l[0]] || {};
+    const col = isHexColor(o.color) ? o.color : l[2];
+    const da = o.dash && DASH_PATTERNS[o.dash] ? DASH_PATTERNS[o.dash] : l[4];
     h +=
       '<span class="lg">' +
-      lineSvg(col, da, l[5]) +
+      lineSample(col, da, l[5]) +
       '<span class="nm">' +
       l[1] +
       '</span><button class="icon" data-act="edit-line" data-id="' +
@@ -4330,22 +4377,22 @@ function renderLegend() {
         '<div class="lgedit"><input type="color" data-lcol="' +
         l[0] +
         '" value="' +
-        (hexOk(o.color) ? o.color : l[3]) +
+        (isHexColor(o.color) ? o.color : l[3]) +
         '" aria-label="Line colour"><select data-ldash="' +
         l[0] +
         '" aria-label="Line style"><option value="">Default style</option>' +
-        DASHOPTS.map(
+        DASH_OPTIONS.map(
           d => '<option value="' + d[0] + '"' + (o.dash === d[0] ? ' selected' : '') + '>' + d[1] + '</option>'
         ).join('') +
         '</select><button class="btn sm ghost" data-act="reset-line" data-id="' +
         l[0] +
         '">Reset</button></div>';
   });
-  S.lineTypes.forEach(l => {
+  state.lineTypes.forEach(l => {
     const n = u['L' + l.id] || 0;
     h +=
       '<span class="lg">' +
-      lineSvg(l.color, DASHES[l.dash] || 'none', l.w) +
+      lineSample(l.color, DASH_PATTERNS[l.dash] || 'none', l.w) +
       '<span class="nm">' +
       esc(l.name) +
       '</span><span class="ct" style="font-size:11px;color:var(--faint)">' +
@@ -4368,7 +4415,7 @@ function renderLegend() {
         '" aria-label="Line colour"><select data-ldash="' +
         l.id +
         '" aria-label="Line style">' +
-        DASHOPTS.map(
+        DASH_OPTIONS.map(
           d => '<option value="' + d[0] + '"' + (l.dash === d[0] ? ' selected' : '') + '>' + d[1] + '</option>'
         ).join('') +
         '</select><select data-lw="' +
@@ -4398,7 +4445,7 @@ function renderLegend() {
 function renderChecks() {
   const el = $('#secChecks');
   if (!el) return;
-  const is = (M && M.issues) || [];
+  const is = (index && index.issues) || [];
   if (!is.length) {
     el.hidden = true;
     el.innerHTML = '';
@@ -4412,21 +4459,21 @@ function renderChecks() {
     is
       .slice(0, 40)
       .map(i => {
-        const C = M.nodes.get(i.child),
-          P = M.nodes.get(i.parent);
+        const C = index.nodes.get(i.child),
+          P = index.nodes.get(i.parent);
         return (
           '<button class="row-btn" data-act="go" data-id="' +
           C.id +
           '" title="' +
-          esc(C.name + ' ' + fmtP(C.s) + ', parent ' + P.name + ' ' + fmtP(P.s)) +
+          esc(C.name + ' ' + formatDecimalYear(C.s) + ', parent ' + P.name + ' ' + formatDecimalYear(P.s)) +
           '" style="flex-direction:column;align-items:flex-start;gap:1px;height:auto;padding-top:4px;padding-bottom:4px"><span class="nm" style="white-space:normal">\u26a0 ' +
           esc(C.name) +
           ' <span style="color:var(--faint)">' +
-          esc(fmtP(C.s)) +
+          esc(formatDecimalYear(C.s)) +
           '</span></span><span class="sub" style="font-size:11.5px;color:var(--muted);white-space:normal">before parent ' +
           esc(P.name) +
           ' (' +
-          esc(fmtP(P.s)) +
+          esc(formatDecimalYear(P.s)) +
           ')</span></button>'
         );
       })
@@ -4436,28 +4483,28 @@ function renderChecks() {
 }
 function renderRail() {
   renderChecks();
-  const dated = S.nodes.filter(n => n.s != null).length;
+  const dated = state.nodes.filter(n => n.s != null).length;
   $('#stats').innerHTML =
     '<div><b>' +
-    S.nodes.length +
+    state.nodes.length +
     '</b><span>people</span></div><div><b>' +
     dated +
     '</b><span>dated</span></div><div><b>' +
-    S.events.length +
+    state.events.length +
     '</b><span>events</span></div>';
   const cnt = (key, id) =>
-    S.nodes.filter(n => n[key].includes(id)).length + S.events.filter(n => n[key].includes(id)).length;
+    state.nodes.filter(n => n[key].includes(id)).length + state.events.filter(n => n[key].includes(id)).length;
   /* A tag nobody uses any more is simply removed. */
   const used = new Set();
-  S.nodes.concat(S.events).forEach(x => (x.tags || []).forEach(t => used.add(t)));
-  if (S.tags.some(t => !used.has(t.id))) {
-    S.tags
+  state.nodes.concat(state.events).forEach(x => (x.tags || []).forEach(t => used.add(t)));
+  if (state.tags.some(t => !used.has(t.id))) {
+    state.tags
       .filter(t => !used.has(t.id))
       .forEach(t => {
-        M.tags.delete(t.id);
+        index.tags.delete(t.id);
         if (UI.fTag === t.id) UI.fTag = null;
       });
-    S.tags = S.tags.filter(t => used.has(t.id));
+    state.tags = state.tags.filter(t => used.has(t.id));
     save();
   }
   let h = '<h2>Circles</h2>';
@@ -4502,14 +4549,14 @@ function renderRail() {
       '" title="Rename, recolour or delete">&#9998;</button></div>'
     );
   };
-  h += S.circles.length
-    ? '<div class="res" style="max-height:none">' + S.circles.map(cRow).join('') + '</div>'
+  h += state.circles.length
+    ? '<div class="res" style="max-height:none">' + state.circles.map(cRow).join('') + '</div>'
     : '<div class="note">No circles yet.</div>';
   h +=
     '<div class="row"><input type="text" id="newCircle" placeholder="New circle" aria-label="New circle name" style="flex:1"><button class="btn sm" data-act="add-circle">Add</button></div>';
   $('#secCircles').innerHTML = h;
   const cats = {};
-  S.tags.forEach(t => {
+  state.tags.forEach(t => {
     (cats[t.cat || 'Other'] = cats[t.cat || 'Other'] || []).push(t);
   });
   let th = '<h2>Tags</h2>';
@@ -4524,7 +4571,7 @@ function renderRail() {
             '<button class="chip' +
             (UI.fTag === t.id ? ' on' : '') +
             '" style="--tc:' +
-            catColor(t.cat) +
+            tagCategoryColor(t.cat) +
             '" data-act="f-tag" data-id="' +
             t.id +
             '"><i></i>' +
@@ -4536,24 +4583,24 @@ function renderRail() {
         .join('') +
       '</div>';
   });
-  if (!S.tags.length) th += '<div class="note">Tags you add to a person show up here.</div>';
-  if (filtersOn()) th += '<button class="btn sm" data-act="clear-filters">Clear search and filters</button>';
+  if (!state.tags.length) th += '<div class="note">Tags you add to a person show up here.</div>';
+  if (filtersActive()) th += '<button class="btn sm" data-act="clear-filters">Clear search and filters</button>';
   $('#secTags').innerHTML = th;
   renderLegend();
-  renderResults();
+  renderSearchResults();
 }
-const ICO_FOLD =
+const ICON_FOLD =
   '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5 8h6" stroke="currentColor" stroke-width="1.5"/></svg>';
-const ICO_ONLY =
+const ICON_SHOW_ONLY =
   '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="8" r="2.2" fill="currentColor"/></svg>';
 /* The groups list: alphabetical inside each level of the nesting, filtered by the search box. A group that does not match is still listed, faded,
    when something inside it does, so you can see where the match sits. Returns the rows and how many groups matched. */
-function famListHTML() {
-  const fs = S.families,
+function groupListHtml() {
+  const fs = state.families,
     q = (UI.famQ || '').trim().toLowerCase(),
     kids = new Map();
   fs.forEach(f => {
-    const pr = M.famParent.get(f.id) || '';
+    const pr = index.famParent.get(f.id) || '';
     (kids.get(pr) || kids.set(pr, []).get(pr)).push(f);
   });
   kids.forEach(l =>
@@ -4579,7 +4626,7 @@ function famListHTML() {
   const walk = (pr, d) => {
     (kids.get(pr) || []).forEach(f => {
       if (!keep(f)) return;
-      const col = S.famCollapsed.includes(f.id),
+      const col = state.famCollapsed.includes(f.id),
         me = self(f);
       if (me) hits++;
       const tucked = !q && col ? nest(f) : 0;
@@ -4607,7 +4654,7 @@ function famListHTML() {
             '</span>'
           : '') +
         '<span class="ct">' +
-        M.fam.get(f.id).size +
+        index.fam.get(f.id).size +
         '</span></button>' +
         '<button class="icon fi' +
         (col ? ' on' : '') +
@@ -4616,7 +4663,7 @@ function famListHTML() {
         '" aria-label="Fold ' +
         esc(f.name) +
         ' into one name" title="Fold into one name">' +
-        ICO_FOLD +
+        ICON_FOLD +
         '</button>' +
         '<button class="icon fi' +
         (UI.famFocus === f.id ? ' on' : '') +
@@ -4625,7 +4672,7 @@ function famListHTML() {
         '" aria-label="Show only ' +
         esc(f.name) +
         '" title="Show only this group">' +
-        ICO_ONLY +
+        ICON_SHOW_ONLY +
         '</button>' +
         '<button class="icon fi" data-act="fam-edit" data-id="' +
         f.id +
@@ -4639,29 +4686,29 @@ function famListHTML() {
   if (q && !hits) rows = '<div class="note">No group matches &ldquo;' + esc(UI.famQ.trim()) + '&rdquo;.</div>';
   return { rows: rows, hits: hits };
 }
-function famCountText(h) {
+function groupCountText(matchCount) {
   const q = (UI.famQ || '').trim();
-  return q ? h + ' of ' + S.families.length + ' groups' : '';
+  return q ? matchCount + ' of ' + state.families.length + ' groups' : '';
 }
-function updateFamList() {
+function updateGroupList() {
   const list = $('#famList');
-  if (!list || !M || !M.fam) return;
-  const r = famListHTML();
+  if (!list || !index || !index.fam) return;
+  const r = groupListHtml();
   list.innerHTML = r.rows;
   list.scrollTop = 0;
   const c = $('#famCount');
-  if (c) c.textContent = famCountText(r.hits);
+  if (c) c.textContent = groupCountText(r.hits);
 }
-function renderFams() {
+function renderGroupsSection() {
   const el = $('#secFams');
-  if (!el || !M || !M.fam) return;
-  const fs = S.families;
+  if (!el || !index || !index.fam) return;
+  const fs = state.families;
   const old = $('#famList'),
     st = old ? old.scrollTop : 0,
     ae = document.activeElement,
     caret = ae && ae.id === 'famQ' ? [ae.selectionStart, ae.selectionEnd] : null;
-  const r = famListHTML();
-  const maxD = fs.reduce((m, f) => Math.max(m, M.famDepth.get(f.id) || 1), 0);
+  const r = groupListHtml();
+  const maxD = fs.reduce((m, f) => Math.max(m, index.famDepth.get(f.id) || 1), 0);
   let lv = '<option value="0">Show everyone</option>';
   for (let i = 1; i <= maxD; i++)
     lv +=
@@ -4672,7 +4719,7 @@ function renderFams() {
       ? '<input type="search" id="famQ" placeholder="Search groups" autocomplete="off" aria-label="Search groups" value="' +
         esc(UI.famQ || '') +
         '"><div class="note" id="famCount" style="margin:-2px 0 0">' +
-        famCountText(r.hits) +
+        groupCountText(r.hits) +
         '</div>' +
         '<div class="res fl" id="famList">' +
         r.rows +
@@ -4694,14 +4741,14 @@ function renderFams() {
     }
   }
 }
-function renderResults() {
+function renderSearchResults() {
   const el = $('#qres');
   if (!UI.q) {
     el.innerHTML = '';
     return;
   }
   const q = UI.q.toLowerCase();
-  const r = S.nodes.filter(n => n.name.toLowerCase().indexOf(q) >= 0).slice(0, 8);
+  const r = state.nodes.filter(n => n.name.toLowerCase().indexOf(q) >= 0).slice(0, 8);
   el.innerHTML =
     r
       .map(
@@ -4711,7 +4758,7 @@ function renderResults() {
           '"><span class="nm">' +
           esc(n.name) +
           '<br><small>' +
-          esc(ctxOf(n)) +
+          esc(placeInTreeText(n)) +
           '</small></span></button>'
       )
       .join('') + (r.length ? '' : '<div class="note">No match.</div>');
@@ -4719,49 +4766,49 @@ function renderResults() {
 
 /* ===== src/js/inspector.js ===== */
 /* ---------- Inspector ---------- */
-function dateRow(k, p, est) {
-  const d = p == null ? null : fromP(p);
+function dateRow(which, decimalYear, estimated) {
+  const d = decimalYear == null ? null : fromDecimalYear(decimalYear);
   return (
     '<div class="dr"><input type="number" id="' +
-    k +
+    which +
     '-y" min="1" max="9999" inputmode="numeric" placeholder="Year" value="' +
     (d ? d.y : '') +
     '" aria-label="' +
-    (k === 's' ? 'Start' : 'End') +
+    (which === 's' ? 'Start' : 'End') +
     ' year">' +
     '<select id="' +
-    k +
+    which +
     '-era" aria-label="Era"><option' +
     (!d || d.era === 'BCE' ? ' selected' : '') +
     '>BCE</option><option' +
     (d && d.era === 'CE' ? ' selected' : '') +
     '>CE</option></select>' +
     '<select id="' +
-    k +
+    which +
     '-m" aria-label="Month"><option value="0">Month</option>' +
-    MON.map(
+    MONTH_NAMES.map(
       (m, i) => '<option value="' + (i + 1) + '"' + (d && d.m === i + 1 ? ' selected' : '') + '>' + m + '</option>'
     ).join('') +
     '</select>' +
     '<label class="est"><input type="checkbox" id="' +
-    k +
+    which +
     '-est"' +
-    (est ? ' checked' : '') +
+    (estimated ? ' checked' : '') +
     '> Estimate</label>' +
     '<button class="btn sm ghost" data-act="clr" data-k="' +
-    k +
+    which +
     '">Clear</button></div>'
   );
 }
-function tagBlock(it) {
+function tagBlock(item) {
   return (
     '<div class="chips">' +
-    it.tags
+    item.tags
       .map(id => {
-        const t = M.tags.get(id);
+        const t = index.tags.get(id);
         return t
           ? '<span class="chip" style="--tc:' +
-              catColor(t.cat) +
+              tagCategoryColor(t.cat) +
               '"><i></i>' +
               esc((t.cat ? t.cat + ': ' : '') + t.name) +
               '<button data-act="rm-tag" data-id="' +
@@ -4772,24 +4819,24 @@ function tagBlock(it) {
       .join('') +
     '</div>' +
     '<input type="text" id="tagIn" list="tagList" placeholder="Add a tag, or Category: Name" aria-label="Add tag"><datalist id="tagList">' +
-    S.tags.map(t => '<option value="' + esc((t.cat ? t.cat + ': ' : '') + t.name) + '">').join('') +
+    state.tags.map(t => '<option value="' + esc((t.cat ? t.cat + ': ' : '') + t.name) + '">').join('') +
     '</datalist>'
   );
 }
-function circleBlock(it) {
+function circleBlock(item) {
   return (
     '<div class="chips">' +
-    S.circles
+    state.circles
       .map(
         c =>
           '<button class="chip' +
-          (it.circles.includes(c.id) ? ' on' : '') +
+          (item.circles.includes(c.id) ? ' on' : '') +
           '" style="--tc:' +
           esc(c.color) +
           '" data-act="tog-circle" data-id="' +
           c.id +
           '" aria-pressed="' +
-          it.circles.includes(c.id) +
+          item.circles.includes(c.id) +
           '"><i></i>' +
           esc(c.name) +
           '</button>'
@@ -4799,7 +4846,7 @@ function circleBlock(it) {
   );
 }
 /* One table of relationship types. Each is seen from "me" looking at another person. */
-const RELS = [
+const RELATIONSHIPS = [
   ['child-of', 'Child of'],
   ['parent-of', 'Parent of'],
   ['desc-of', 'Descendant of'],
@@ -4809,17 +4856,19 @@ const RELS = [
   ['legal-parent', 'Legal parent of'],
   ['link', 'Linked to'],
 ];
-const relOptions = sel =>
-  RELS.map(r => '<option value="' + r[0] + '"' + (r[0] === sel ? ' selected' : '') + '>' + r[1] + '</option>').join('');
-function relKey(e, self) {
-  const out = e.a === self;
-  if (e.type === 'child') return out ? 'parent-of' : 'child-of';
-  if (e.type === 'descendant') return out ? 'anc-of' : 'desc-of';
-  if (e.type === 'legal') return out ? 'legal-parent' : 'legal';
-  if (e.type === 'spouse') return 'spouse';
+const relationshipOptions = selectedKey =>
+  RELATIONSHIPS.map(
+    r => '<option value="' + r[0] + '"' + (r[0] === selectedKey ? ' selected' : '') + '>' + r[1] + '</option>'
+  ).join('');
+function relationshipKey(edge, selfId) {
+  const out = edge.a === selfId;
+  if (edge.type === 'child') return out ? 'parent-of' : 'child-of';
+  if (edge.type === 'descendant') return out ? 'anc-of' : 'desc-of';
+  if (edge.type === 'legal') return out ? 'legal-parent' : 'legal';
+  if (edge.type === 'spouse') return 'spouse';
   return 'link';
 }
-function relEdge(key, me, other) {
+function edgeForRelationship(key, me, other) {
   switch (key) {
     case 'child-of':
       return { a: other, b: me, type: 'child' };
@@ -4839,31 +4888,34 @@ function relEdge(key, me, other) {
       return { a: me, b: other, type: 'link' };
   }
 }
-const lineOptions = sel =>
+const lineOptions = selectedLineId =>
   '<option value="">Auto line</option>' +
-  S.lineTypes
-    .map(l => '<option value="' + l.id + '"' + (l.id === sel ? ' selected' : '') + '>' + esc(l.name) + '</option>')
+  state.lineTypes
+    .map(
+      l =>
+        '<option value="' + l.id + '"' + (l.id === selectedLineId ? ' selected' : '') + '>' + esc(l.name) + '</option>'
+    )
     .join('') +
   '<option value="__new">New line&hellip;</option>';
 function newLine() {
   const l = {
     id: uid('l'),
     name: 'New line',
-    color: LINECOL[S.lineTypes.length % LINECOL.length],
+    color: LINE_PALETTE[state.lineTypes.length % LINE_PALETTE.length],
     dash: 'solid',
     w: 2.4,
   };
-  S.lineTypes.push(l);
+  state.lineTypes.push(l);
   return l;
 }
-function connBlock(n) {
-  const es = (M.inc.get(n.id) || []).slice();
+function connectionsBlock(person) {
+  const es = (index.inc.get(person.id) || []).slice();
   const show = es.slice(0, 60);
   let h = '';
   h += show
     .map(e => {
-      const o = e.a === n.id ? e.b : e.a;
-      const on = M.nodes.get(o);
+      const o = e.a === person.id ? e.b : e.a;
+      const on = index.nodes.get(o);
       if (!on) return '';
       const ln = e.line && lineById(e.line);
       return (
@@ -4872,7 +4924,7 @@ function connBlock(n) {
         '" aria-label="Relationship to ' +
         esc(on.name) +
         '">' +
-        relOptions(relKey(e, n.id)) +
+        relationshipOptions(relationshipKey(e, person.id)) +
         '</select><a data-act="go" data-id="' +
         o +
         '"' +
@@ -4895,7 +4947,7 @@ function connBlock(n) {
   if (!es.length) h += '<div class="note">Not connected to anyone yet.</div>';
   h +=
     '<div class="row"><select id="cType" aria-label="Relationship">' +
-    relOptions('child-of') +
+    relationshipOptions('child-of') +
     '</select>' +
     '<select id="cLine" class="linesel" aria-label="Line for the new connection" title="Line">' +
     lineOptions('') +
@@ -4903,22 +4955,22 @@ function connBlock(n) {
   return h;
 }
 /* Redraws the details panel from fresh data, and keeps the scroll position when the same item stays selected. */
-function renderInsp() {
+function renderInspector() {
   reindex();
   const el = $('#insp');
   const key = UI.kind + ':' + UI.sel;
   const prev = el.querySelector('.scroll');
   const st = prev && el.dataset.key === key ? prev.scrollTop : 0;
-  renderInspInner();
+  renderInspectorContent();
   el.dataset.key = key;
   const sc = el.querySelector('.scroll');
   if (sc) sc.scrollTop = st;
 }
-function renderInspInner() {
+function renderInspectorContent() {
   const el = $('#insp');
   const kind = UI.kind,
     id = UI.sel;
-  const it = kind === 'node' ? M.nodes.get(id) : kind === 'event' ? M.events.get(id) : null;
+  const it = kind === 'node' ? index.nodes.get(id) : kind === 'event' ? index.events.get(id) : null;
   if (!it) {
     el.innerHTML =
       '<div class="i-head"><div style="flex:1"><div class="i-title" style="font-size:24px;padding:0">Nothing selected</div></div><button class="icon only-narrow" data-act="close-insp" aria-label="Close">&times;</button></div>' +
@@ -4936,12 +4988,16 @@ function renderInspInner() {
     '" aria-label="Name"><button class="icon" data-act="close-insp" aria-label="Close">&times;</button></div>';
   let sub = isN ? 'Person' : 'Event';
   if (isN) {
-    const c = (M.kids.get(it.id) || []).length;
-    sub += ' · ' + 'generation ' + genOf(it.id) + (c ? ' · ' + c + ' direct ' + (c === 1 ? 'branch' : 'branches') : '');
+    const c = (index.kids.get(it.id) || []).length;
+    sub +=
+      ' · ' +
+      'generation ' +
+      generationOf(it.id) +
+      (c ? ' · ' + c + ' direct ' + (c === 1 ? 'branch' : 'branches') : '');
   }
   h += '<div class="i-sub">' + esc(sub) + '</div>';
   {
-    const iss = isN && M.issuesOf ? M.issuesOf.get(it.id) || [] : [];
+    const iss = isN && index.issuesOf ? index.issuesOf.get(it.id) || [] : [];
     if (iss.length) h += '<div class="warnbox"><b>\u26a0 Check the dates.</b> ' + iss.map(esc).join(' ') + '</div>';
   }
   if (isN || UI.view === 'timeline')
@@ -4963,7 +5019,7 @@ function renderInspInner() {
     '<input type="text" id="fLane" list="laneList" placeholder="Timeline lane" value="' +
     esc(it.lane) +
     '" style="flex:1;min-width:110px" aria-label="Timeline lane"><datalist id="laneList">' +
-    S.lanes.map(l => '<option value="' + esc(l) + '">').join('') +
+    state.lanes.map(l => '<option value="' + esc(l) + '">').join('') +
     '</datalist>' +
     '<input type="color" id="fColor" value="' +
     (/^#[0-9a-f]{6}$/i.test(it.color) ? it.color : '#5b8a9a') +
@@ -4975,11 +5031,11 @@ function renderInspInner() {
     '>Auto</button></div>' +
     (isN
       ? '<div class="row" style="align-items:center"><label class="lbl" for="fGen" style="margin:0">Generation</label><input type="number" step="1" id="fGen" style="width:84px" placeholder="' +
-        genOf(it.id, true) +
+        generationOf(it.id, true) +
         '" value="' +
-        (hasGen(it) ? it.gen : '') +
+        (hasGenerationOverride(it) ? it.gen : '') +
         '" aria-label="Generation override"><button class="btn sm ghost" data-act="clr-gen"' +
-        (hasGen(it) ? '' : ' hidden') +
+        (hasGenerationOverride(it) ? '' : ' hidden') +
         '>Auto</button></div><div class="note">Type a number to set this person\'s generation by hand. Their children, and everyone below, shift with them. Leave empty for automatic.</div>'
       : '') +
     '<div class="note">' +
@@ -4995,7 +5051,7 @@ function renderInspInner() {
     '</div></div>';
   h += '<div class="sec"><h2>Tags</h2>' + tagBlock(it) + '</div>';
   h += '<div class="sec"><h2>Circles</h2>' + circleBlock(it) + '</div>';
-  if (isN) h += '<div class="sec"><h2>Connections</h2>' + connBlock(it) + '</div>' + famSection(it);
+  if (isN) h += '<div class="sec"><h2>Connections</h2>' + connectionsBlock(it) + '</div>' + groupsSection(it);
   h += '<div class="sec"><h2>Notes</h2><textarea id="fNotes" aria-label="Notes">' + esc(it.notes) + '</textarea></div>';
   h +=
     '<div class="sec"><button class="btn danger" id="btnDel" data-act="del">Delete ' +
@@ -5003,28 +5059,31 @@ function renderInspInner() {
     '</button></div></div>';
   el.innerHTML = h;
 }
-function dateNote(it) {
-  if (it.s == null) return '<div class="note">No start year, so this is not on the timeline.</div>';
-  if (it.e != null && it.e < it.s) return '<div class="warn">The end comes before the start.</div>';
+function dateNote(item) {
+  if (item.s == null) return '<div class="note">No start year, so this is not on the timeline.</div>';
+  if (item.e != null && item.e < item.s) return '<div class="warn">The end comes before the start.</div>';
   return (
-    '<div class="note">On the timeline: ' + esc(spanText(it)) + (durText(it) ? ' (' + durText(it) + ')' : '') + '</div>'
+    '<div class="note">On the timeline: ' +
+    esc(dateSpanText(item)) +
+    (durationText(item) ? ' (' + durationText(item) + ')' : '') +
+    '</div>'
   );
 }
-function readDate(k) {
-  const y = parseInt($('#' + k + '-y').value, 10);
+function readDate(which) {
+  const y = parseInt($('#' + which + '-y').value, 10);
   if (!y || y < 1) return null;
-  return toP(y, $('#' + k + '-era').value, parseInt($('#' + k + '-m').value, 10) || 0);
+  return toDecimalYear(y, $('#' + which + '-era').value, parseInt($('#' + which + '-m').value, 10) || 0);
 }
-function curItem() {
-  return UI.kind === 'node' ? M.nodes.get(UI.sel) : UI.kind === 'event' ? M.events.get(UI.sel) : null;
+function selectedItem() {
+  return UI.kind === 'node' ? index.nodes.get(UI.sel) : UI.kind === 'event' ? index.events.get(UI.sel) : null;
 }
-function touched(rail) {
-  if (rail) renderRail();
+function touched(refreshRail) {
+  if (refreshRail) renderRail();
   renderCanvas(true);
   save();
 }
 $('#insp').addEventListener('input', e => {
-  const it = curItem();
+  const it = selectedItem();
   if (!it) return;
   const id = e.target.id;
   /* While typing, only the data is kept (and saved). The tree and timeline redraw once, when the field is confirmed with Enter or by leaving it. */
@@ -5036,7 +5095,7 @@ $('#insp').addEventListener('input', e => {
     save();
   } else if (id === 'fLane') {
     it.lane = e.target.value.trim();
-    if (it.lane && !S.lanes.includes(it.lane)) S.lanes.push(it.lane);
+    if (it.lane && !state.lanes.includes(it.lane)) state.lanes.push(it.lane);
     save();
   } else if (id === 'fColor') {
     it.color = e.target.value;
@@ -5049,14 +5108,14 @@ $('#insp').addEventListener('input', e => {
   } else if (/^[se]-est$/.test(id)) {
     applyDates(it);
   } else if (id === 'cQ') {
-    renderConnResults(e.target.value);
+    renderConnectionResults(e.target.value);
   } else if (id === 'aQ') {
-    $('#aRes').innerHTML = personResults(e.target.value, 'ins-add-along', new Set(UI.along.concat([it.id])));
+    $('#aRes').innerHTML = personSearchResults(e.target.value, 'ins-add-along', new Set(UI.along.concat([it.id])));
   }
 });
 $('#insp').addEventListener('change', e => {
   if (e.target.dataset && e.target.dataset.lineof) {
-    const x = S.edges.find(q => q.id === e.target.dataset.lineof);
+    const x = state.edges.find(q => q.id === e.target.dataset.lineof);
     if (x) {
       const v = e.target.value;
       if (v === '__new') {
@@ -5067,17 +5126,17 @@ $('#insp').addEventListener('change', e => {
       else delete x.line;
       applyLineStyles();
       renderLegend();
-      renderInsp();
+      renderInspector();
       renderCanvas(true);
       save();
     }
     return;
   }
   if (e.target.dataset && e.target.dataset.retype) {
-    retype(e.target.dataset.retype, e.target.value);
+    changeConnectionType(e.target.dataset.retype, e.target.value);
     return;
   }
-  const it = curItem();
+  const it = selectedItem();
   if (!it) return;
   const id = e.target.id;
   if (id === 'fGen') {
@@ -5085,7 +5144,7 @@ $('#insp').addEventListener('change', e => {
     delete it.genEst;
     if (v === '' || !isFinite(+v)) delete it.gen;
     else it.gen = Math.round(+v);
-    renderInsp();
+    renderInspector();
     touched(true);
     drawTree();
     return;
@@ -5096,7 +5155,7 @@ $('#insp').addEventListener('change', e => {
   else if (id === 'tagIn') {
     const t = ensureTag(e.target.value);
     if (t && !it.tags.includes(t.id)) it.tags.push(t.id);
-    renderInsp();
+    renderInspector();
     touched(true);
   }
 });
@@ -5137,12 +5196,12 @@ function applyDates(it) {
   touched(true);
 }
 /* A typed field is confirmed: redraw once and flash a tick so it is clear the change has landed. */
-function commitField(el) {
+function commitField(input) {
   touched(true);
-  if (!el || !el.isConnected) return;
-  el.classList.remove('okflash');
-  void el.offsetWidth;
-  el.classList.add('okflash');
+  if (!input || !input.isConnected) return;
+  input.classList.remove('okflash');
+  void input.offsetWidth;
+  input.classList.add('okflash');
 }
 function ensureTag(text) {
   text = (text || '').trim();
@@ -5155,24 +5214,24 @@ function ensureTag(text) {
     name = text.slice(i + 1).trim();
   }
   if (!name) return null;
-  let t = S.tags.find(
+  let t = state.tags.find(
     t => t.name.toLowerCase() === name.toLowerCase() && (t.cat || '').toLowerCase() === cat.toLowerCase()
   );
   if (!t) {
     t = { id: uid('t'), name: name, cat: cat };
-    S.tags.push(t);
+    state.tags.push(t);
   }
   return t;
 }
-function renderConnResults(q) {
+function renderConnectionResults(query) {
   const el = $('#cRes');
   if (!el) return;
-  q = (q || '').trim().toLowerCase();
-  if (!q) {
+  query = (query || '').trim().toLowerCase();
+  if (!query) {
     el.innerHTML = '';
     return;
   }
-  const r = S.nodes.filter(n => n.id !== UI.sel && n.name.toLowerCase().indexOf(q) >= 0).slice(0, 8);
+  const r = state.nodes.filter(n => n.id !== UI.sel && n.name.toLowerCase().indexOf(query) >= 0).slice(0, 8);
   el.innerHTML =
     r
       .map(
@@ -5182,15 +5241,15 @@ function renderConnResults(q) {
           '"><span class="nm">' +
           esc(n.name) +
           '<br><small>' +
-          esc(ctxOf(n)) +
+          esc(placeInTreeText(n)) +
           '</small></span></button>'
       )
       .join('') || '<div class="note">No match.</div>';
 }
-function addEdge(other) {
+function addConnection(otherId) {
   const me = UI.sel,
-    r = relEdge($('#cType').value, me, other);
-  if (S.edges.some(e => e.a === r.a && e.b === r.b && e.type === r.type)) return;
+    r = edgeForRelationship($('#cType').value, me, otherId);
+  if (state.edges.some(e => e.a === r.a && e.b === r.b && e.type === r.type)) return;
   const e = { id: uid('e'), a: r.a, b: r.b, type: r.type };
   const lv = $('#cLine') && $('#cLine').value;
   if (lv === '__new') {
@@ -5199,32 +5258,32 @@ function addEdge(other) {
     UI.editLine = nl.id;
     applyLineStyles();
   } else if (lv && lineById(lv)) e.line = lv;
-  S.edges.push(e);
-  if (r.type !== 'link') COL.delete(r.a);
-  renderInsp();
+  state.edges.push(e);
+  if (r.type !== 'link') collapsedIds.delete(r.a);
+  renderInspector();
   renderCanvas();
   save();
 }
 /* Change how an existing connection reads, in place, e.g. Linked to -> Descendant of. */
-function retype(edgeId, key) {
-  const e = S.edges.find(x => x.id === edgeId);
+function changeConnectionType(edgeId, key) {
+  const e = state.edges.find(x => x.id === edgeId);
   if (!e) return;
   const me = UI.sel;
   const other = e.a === me ? e.b : e.a;
-  const r = relEdge(key, me, other);
+  const r = edgeForRelationship(key, me, other);
   e.a = r.a;
   e.b = r.b;
   e.type = r.type;
-  if (r.type !== 'link') COL.delete(r.a);
-  renderInsp();
+  if (r.type !== 'link') collapsedIds.delete(r.a);
+  renderInspector();
   renderCanvas();
   save();
 }
 
 /* ===== src/js/editing.js ===== */
 /* ---------- Creating and deleting ---------- */
-function addNode() {
-  const parent = UI.kind === 'node' ? M.nodes.get(UI.sel) : null;
+function addPerson() {
+  const parent = UI.kind === 'node' ? index.nodes.get(UI.sel) : null;
   const n = {
     id: uid('n'),
     name: 'New person',
@@ -5239,13 +5298,13 @@ function addNode() {
     sEst: false,
     eEst: false,
   };
-  S.nodes.push(n);
+  state.nodes.push(n);
   if (parent) {
-    S.edges.push({ id: uid('e'), a: parent.id, b: n.id, type: 'child' });
-    COL.delete(parent.id);
+    state.edges.push({ id: uid('e'), a: parent.id, b: n.id, type: 'child' });
+    collapsedIds.delete(parent.id);
   }
   reindex();
-  select('node', n.id, true);
+  selectItem('node', n.id, true);
   save();
   const f = $('#fName');
   if (f) {
@@ -5262,17 +5321,17 @@ function addEvent() {
     circles: [],
     notes: '',
     color: '',
-    lane: S.lanes[0] || '',
+    lane: state.lanes[0] || '',
     s: mid,
     e: null,
     sEst: false,
     eEst: false,
   };
-  S.events.push(e);
+  state.events.push(e);
   reindex();
   UI.view = 'timeline';
   syncView();
-  select('event', e.id);
+  selectItem('event', e.id);
   save();
   const f = $('#fName');
   if (f) {
@@ -5280,20 +5339,20 @@ function addEvent() {
     f.select();
   }
 }
-function deleteCurrent() {
+function deleteSelected() {
   const id = UI.sel;
   if (UI.kind === 'node') {
-    S.families.forEach(f => {
+    state.families.forEach(f => {
       f.origins = f.origins.filter(x => x !== id);
       f.manual = f.manual.filter(x => x !== id);
       f.excl = f.excl.filter(x => x !== id);
     });
-    S.nodes = S.nodes.filter(n => n.id !== id);
-    S.edges = S.edges.filter(e => e.a !== id && e.b !== id);
-    COL.delete(id);
-  } else S.events = S.events.filter(e => e.id !== id);
+    state.nodes = state.nodes.filter(n => n.id !== id);
+    state.edges = state.edges.filter(e => e.a !== id && e.b !== id);
+    collapsedIds.delete(id);
+  } else state.events = state.events.filter(e => e.id !== id);
   reindex();
-  select(null, null);
+  selectItem(null, null);
   renderRail();
   save();
 }
@@ -5303,7 +5362,7 @@ function deleteCurrent() {
 function renderCanvas(keepFit) {
   reindex();
   if (UI.view === 'tree') drawTree();
-  else drawGantt();
+  else drawTimeline();
 }
 function syncView() {
   const tree = UI.view === 'tree';
@@ -5319,12 +5378,12 @@ function syncView() {
 function renderAll() {
   reindex();
   renderRail();
-  renderInsp();
+  renderInspector();
 }
 
 /* ===== src/js/data.js ===== */
 /* ---------- Data dialog ---------- */
-const exportText = () => JSON.stringify(Object.assign({}, S, { collapsed: Array.from(COL) }), null, 1);
+const exportJson = () => JSON.stringify(Object.assign({}, state, { collapsed: Array.from(collapsedIds) }), null, 1);
 /* Saves a file: the claude.ai download capability when present, the share sheet on iPad/iPhone, else a normal browser download. */
 async function saveFile(name, text) {
   try {
@@ -5366,26 +5425,26 @@ async function saveFile(name, text) {
     return 'failed';
   }
 }
-function openData() {
-  PEND = null;
-  $('#dlgText').value = exportText();
+function openDataDialog() {
+  pendingImport = null;
+  $('#dlgText').value = exportJson();
   $('#dlgMsg').textContent = '';
-  renderConfirm();
+  renderImportConfirm();
   renderBackups();
   $('#dlg').hidden = false;
 }
 
 /* ---------- Safety copies, confirmation and undo ---------- */
 const BKEY = 'gtm-backups-v1';
-let PEND = null,
-  toastTimer = null;
-function toast(msg, acts, ms) {
+let pendingImport = null,
+  toastTimerId = null;
+function showToast(message, actions, durationMs) {
   const t = $('#toast');
   t.innerHTML =
     '<span>' +
-    esc(msg) +
+    esc(message) +
     '</span>' +
-    (acts || [])
+    (actions || [])
       .map(
         a =>
           '<button class="btn sm" data-act="' +
@@ -5399,16 +5458,16 @@ function toast(msg, acts, ms) {
       .join('') +
     '<button class="icon" data-act="toast-x" aria-label="Dismiss" style="color:inherit">&times;</button>';
   t.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
+  clearTimeout(toastTimerId);
+  toastTimerId = setTimeout(() => {
     t.hidden = true;
-  }, ms || 8000);
+  }, durationMs || 8000);
 }
-const when = t => {
+const formatTimestamp = timestamp => {
   try {
-    return new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+    return new Date(timestamp).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   } catch (e) {
-    return new Date(t).toString();
+    return new Date(timestamp).toString();
   }
 };
 function readBackups() {
@@ -5420,9 +5479,15 @@ function readBackups() {
   }
 }
 /* Keeps the last few versions in this browser. Returns false if the browser had no room. */
-function snapshot(label) {
-  if (!S.nodes.length && !S.events.length) return true;
-  const rec = { t: Date.now(), label: label, people: S.nodes.length, events: S.events.length, data: exportText() };
+function saveSafetyCopy(label) {
+  if (!state.nodes.length && !state.events.length) return true;
+  const rec = {
+    t: Date.now(),
+    label: label,
+    people: state.nodes.length,
+    events: state.events.length,
+    data: exportJson(),
+  };
   let list = [rec].concat(readBackups()).slice(0, 4);
   while (list.length > 1 && list.reduce((n, x) => n + x.data.length, 0) > 3.2e6) list.pop();
   for (;;) {
@@ -5435,22 +5500,22 @@ function snapshot(label) {
     }
   }
 }
-function stageImport(d, label, kind) {
-  if (!d || !Array.isArray(d.nodes) || !Array.isArray(d.edges))
+function stageImport(data, label, kind) {
+  if (!data || !Array.isArray(data.nodes) || !Array.isArray(data.edges))
     throw new Error('This does not look like a Genealogy Timeline Maker export.');
-  PEND = { d: d, label: label, kind: kind || 'import', failed: false };
+  pendingImport = { d: data, label: label, kind: kind || 'import', failed: false };
   $('#dlgMsg').textContent = '';
-  renderConfirm();
+  renderImportConfirm();
 }
-function renderConfirm() {
+function renderImportConfirm() {
   const el = $('#dlgConfirm');
   if (!el) return;
-  if (!PEND) {
+  if (!pendingImport) {
     el.hidden = true;
     el.innerHTML = '';
     return;
   }
-  let d = PEND.d;
+  let d = pendingImport.d;
   try {
     d = normalize(clone(d));
   } catch (e) {}
@@ -5463,9 +5528,9 @@ function renderConfirm() {
     ' event' +
     (e === 1 ? '' : 's') +
     (g ? ' and ' + g + ' group' + (g === 1 ? '' : 's') : '');
-  const mine = cnt(S.nodes.length, S.events.length, S.families.length),
+  const mine = cnt(state.nodes.length, state.events.length, state.families.length),
     theirs = cnt(d.nodes.length, (d.events || []).length, (d.families || []).length);
-  const clear = PEND.kind === 'reset' && BLANK;
+  const clear = pendingImport.kind === 'reset' && STARTS_BLANK;
   el.hidden = false;
   el.innerHTML =
     '<b>' +
@@ -5476,18 +5541,18 @@ function renderConfirm() {
     '</b>. ' +
     (clear
       ? 'This will leave an empty tree.'
-      : 'Loading ' + esc(PEND.label) + ' will replace them with <b>' + esc(theirs) + '</b>.') +
+      : 'Loading ' + esc(pendingImport.label) + ' will replace them with <b>' + esc(theirs) + '</b>.') +
     '</div>' +
     '<div class="note" style="margin:0">' +
-    (PEND.failed
+    (pendingImport.failed
       ? '<b>This browser has no room for a safety copy.</b> Download your current data first, or replace without a copy.'
       : 'A copy of your current data is kept in this browser first, so you can undo this afterwards.') +
     '</div>' +
     '<div class="row"><button class="btn" data-act="download">Download current data first</button><span class="grow"></span><button class="btn" data-act="import-cancel">Cancel</button>' +
     '<button class="btn danger" data-act="import-ok"' +
-    (PEND.failed ? ' data-force="1"' : '') +
+    (pendingImport.failed ? ' data-force="1"' : '') +
     '>' +
-    (PEND.failed ? 'Replace without a copy' : clear ? 'Erase everything' : 'Replace') +
+    (pendingImport.failed ? 'Replace without a copy' : clear ? 'Erase everything' : 'Replace') +
     '</button></div>';
 }
 function renderBackups() {
@@ -5503,7 +5568,7 @@ function renderBackups() {
           .map(
             (b, i) =>
               '<div class="bk"><span class="nm">' +
-              esc(when(b.t)) +
+              esc(formatTimestamp(b.t)) +
               '<div class="sub">' +
               esc(b.label) +
               ' · ' +
@@ -5521,9 +5586,9 @@ function renderBackups() {
           .join('')
       : '<div class="note">None yet.</div>');
 }
-function restoreBackup(i) {
+function restoreBackup(backupIndex) {
   const list = readBackups(),
-    b = list[i];
+    b = list[backupIndex];
   if (!b) return;
   let d;
   try {
@@ -5532,7 +5597,7 @@ function restoreBackup(i) {
     $('#dlgMsg').textContent = 'That copy could not be read.';
     return;
   }
-  const ok = snapshot('Before restoring ' + when(b.t));
+  const ok = saveSafetyCopy('Before restoring ' + formatTimestamp(b.t));
   if (!ok) {
     $('#dlgMsg').textContent =
       'This browser has no room for a safety copy of what you have now, so nothing was changed. Download it first.';
@@ -5540,10 +5605,14 @@ function restoreBackup(i) {
   }
   loadData(d);
   renderBackups();
-  if (!$('#dlg').hidden) $('#dlgText').value = exportText();
-  toast('Restored the version from ' + when(b.t) + '.', [{ label: 'Undo', act: 'restore-backup', i: 0 }], 12000);
+  if (!$('#dlg').hidden) $('#dlgText').value = exportJson();
+  showToast(
+    'Restored the version from ' + formatTimestamp(b.t) + '.',
+    [{ label: 'Undo', act: 'restore-backup', i: 0 }],
+    12000
+  );
 }
-function loadData(d) {
+function loadData(data) {
   UI.tlFocus = null;
   UI.famFocus = null;
   UI.fFam = null;
@@ -5552,11 +5621,11 @@ function loadData(d) {
   UI.along = [];
   UI.fdAlong = [];
   UI.fdText = '';
-  if (!d || !Array.isArray(d.nodes) || !Array.isArray(d.edges))
+  if (!data || !Array.isArray(data.nodes) || !Array.isArray(data.edges))
     throw new Error('This does not look like a Genealogy Timeline Maker export.');
-  S = normalize(d);
+  state = normalize(data);
   applyLineStyles();
-  COL = new Set(S.collapsed);
+  collapsedIds = new Set(state.collapsed);
   UI.sel = null;
   UI.kind = null;
   UI.fTag = null;
@@ -5566,27 +5635,27 @@ function loadData(d) {
   reindex();
   renderAll();
   syncView();
-  initialTree();
+  showInitialTree();
   save();
 }
 
 /* ===== src/js/actions.js ===== */
 /* ---------- Actions ---------- */
-function act(a, b, e) {
-  switch (a) {
+function handleAction(actionName, button, event) {
+  switch (actionName) {
     case 'view':
-      UI.view = b.dataset.v;
+      UI.view = button.dataset.v;
       syncView();
-      renderInsp();
-      if (UI.view === 'timeline') requestAnimationFrame(drawGantt);
+      renderInspector();
+      if (UI.view === 'timeline') requestAnimationFrame(drawTimeline);
       break;
     case 'f-tag':
-      UI.fTag = UI.fTag === b.dataset.id ? null : b.dataset.id;
+      UI.fTag = UI.fTag === button.dataset.id ? null : button.dataset.id;
       renderRail();
       renderCanvas();
       break;
     case 'f-circle':
-      UI.fCircle = UI.fCircle === b.dataset.id ? null : b.dataset.id;
+      UI.fCircle = UI.fCircle === button.dataset.id ? null : button.dataset.id;
       renderRail();
       renderCanvas();
       break;
@@ -5600,16 +5669,18 @@ function act(a, b, e) {
       renderCanvas();
       break;
     case 'expand-all':
-      S.famCollapsed = [];
+      state.famCollapsed = [];
       UI.famLevel = 0;
       UI.famFocus = null;
-      COL.clear();
+      collapsedIds.clear();
       drawTree();
       fitTree();
       save();
       break;
     case 'collapse-all':
-      COL = new Set(S.nodes.filter(n => (M.kids.get(n.id) || []).length && M.par.has(n.id)).map(n => n.id));
+      collapsedIds = new Set(
+        state.nodes.filter(n => (index.kids.get(n.id) || []).length && index.par.has(n.id)).map(n => n.id)
+      );
       drawTree();
       fitTree();
       save();
@@ -5624,49 +5695,49 @@ function act(a, b, e) {
       zoomTree(0.8);
       break;
     case 'g-fit':
-      fitData();
-      drawGantt();
+      fitTimelineToData();
+      drawTimeline();
       break;
     case 'g-all':
       UI.tl = { t0: -4150, t1: TODAY + 60 };
-      drawGantt();
+      drawTimeline();
       break;
     case 'g-in':
-      zoomTl(1.4);
+      zoomTimeline(1.4);
       break;
     case 'g-out':
-      zoomTl(1 / 1.4);
+      zoomTimeline(1 / 1.4);
       break;
     case 'show-nodes':
       UI.showNodes = !UI.showNodes;
-      b.classList.toggle('on', UI.showNodes);
-      drawGantt();
+      button.classList.toggle('on', UI.showNodes);
+      drawTimeline();
       break;
     case 'show-events':
       UI.showEvents = !UI.showEvents;
-      b.classList.toggle('on', UI.showEvents);
-      drawGantt();
+      button.classList.toggle('on', UI.showEvents);
+      drawTimeline();
       break;
     case 'toggle-group':
-      UI.gc[b.dataset.key] = !UI.gc[b.dataset.key];
-      drawGantt();
+      UI.gc[button.dataset.key] = !UI.gc[button.dataset.key];
+      drawTimeline();
       break;
     case 'pick':
-      select(b.dataset.k, b.dataset.id);
+      selectItem(button.dataset.k, button.dataset.id);
       break;
     case 'go':
       UI.q = UI.q;
-      select('node', b.dataset.id, true);
+      selectItem('node', button.dataset.id, true);
       break;
     case 'add-person':
-      addNode();
+      addPerson();
       break;
     case 'add-group':
     case 'fam-new':
-      newFamily(UI.kind === 'node' && UI.sel && M.nodes.has(UI.sel) ? UI.sel : null);
+      newGroup(UI.kind === 'node' && UI.sel && index.nodes.has(UI.sel) ? UI.sel : null);
       break;
     case 'fam-from':
-      newFamily(UI.sel);
+      newGroup(UI.sel);
       break;
     case 'add-event':
       addEvent();
@@ -5679,15 +5750,15 @@ function act(a, b, e) {
         break;
       }
       const pal = ['#c8553d', '#2a9d8f', '#4a7fd0', '#d9a21b', '#8c5bc2', '#e07a2f', '#5b9a3c', '#c2407f'];
-      S.circles.push({ id: uid('c'), name: name, color: pal[S.circles.length % pal.length] });
+      state.circles.push({ id: uid('c'), name: name, color: pal[state.circles.length % pal.length] });
       reindex();
       renderRail();
-      renderInsp();
+      renderInspector();
       save();
       break;
     }
     case 'edit-circle':
-      UI.editCircle = b.dataset.id;
+      UI.editCircle = button.dataset.id;
       UI.delCircle = null;
       renderRail();
       {
@@ -5702,17 +5773,17 @@ function act(a, b, e) {
       UI.editCircle = null;
       UI.delCircle = null;
       renderRail();
-      renderInsp();
+      renderInspector();
       break;
     case 'del-circle': {
-      const id = b.dataset.id;
+      const id = button.dataset.id;
       if (UI.delCircle !== id) {
         UI.delCircle = id;
         renderRail();
         break;
       }
-      S.circles = S.circles.filter(c => c.id !== id);
-      S.nodes.concat(S.events).forEach(x => {
+      state.circles = state.circles.filter(c => c.id !== id);
+      state.nodes.concat(state.events).forEach(x => {
         x.circles = (x.circles || []).filter(c => c !== id);
       });
       if (UI.fCircle === id) UI.fCircle = null;
@@ -5720,52 +5791,52 @@ function act(a, b, e) {
       UI.delCircle = null;
       reindex();
       renderRail();
-      renderInsp();
+      renderInspector();
       renderCanvas(true);
       save();
       break;
     }
     case 'tog-circle': {
-      const it = curItem();
+      const it = selectedItem();
       if (!it) break;
-      const i = it.circles.indexOf(b.dataset.id);
-      if (i < 0) it.circles.push(b.dataset.id);
+      const i = it.circles.indexOf(button.dataset.id);
+      if (i < 0) it.circles.push(button.dataset.id);
       else it.circles.splice(i, 1);
-      renderInsp();
+      renderInspector();
       renderRail();
       renderCanvas();
       save();
       break;
     }
     case 'rm-tag': {
-      const it = curItem();
+      const it = selectedItem();
       if (!it) break;
-      it.tags = it.tags.filter(t => t !== b.dataset.id);
-      renderInsp();
+      it.tags = it.tags.filter(t => t !== button.dataset.id);
+      renderInspector();
       renderRail();
       save();
       break;
     }
     case 'clr-gen': {
-      const it = curItem();
+      const it = selectedItem();
       if (!it) break;
       delete it.gen;
       delete it.genEst;
-      renderInsp();
+      renderInspector();
       touched(true);
       drawTree();
       break;
     }
     case 'clr-color': {
-      const it = curItem();
+      const it = selectedItem();
       if (!it) break;
       it.color = '';
-      renderInsp();
+      renderInspector();
       touched();
       break;
     }
     case 'edit-line':
-      UI.editLine = UI.editLine === b.dataset.id ? null : b.dataset.id;
+      UI.editLine = UI.editLine === button.dataset.id ? null : button.dataset.id;
       renderLegend();
       break;
     case 'line-new': {
@@ -5782,58 +5853,58 @@ function act(a, b, e) {
       break;
     }
     case 'line-del': {
-      const id = b.dataset.id;
-      if (lineUse()['L' + id]) break;
-      S.lineTypes = S.lineTypes.filter(l => l.id !== id);
+      const id = button.dataset.id;
+      if (lineUsageCounts()['L' + id]) break;
+      state.lineTypes = state.lineTypes.filter(l => l.id !== id);
       UI.editLine = null;
       applyLineStyles();
       renderLegend();
-      renderInsp();
+      renderInspector();
       renderCanvas(true);
       save();
       break;
     }
     case 'reset-line':
-      delete S.lineStyles[b.dataset.id];
+      delete state.lineStyles[button.dataset.id];
       applyLineStyles();
       renderLegend();
       save();
       break;
     case 'fam-hl': {
-      UI.fFam = UI.fFam === b.dataset.id ? null : b.dataset.id;
+      UI.fFam = UI.fFam === button.dataset.id ? null : button.dataset.id;
       renderRail();
       renderCanvas(true);
       if (UI.fFam && UI.view === 'tree') fitGroup(UI.fFam);
       break;
     }
     case 'fam-col': {
-      const i = S.famCollapsed.indexOf(b.dataset.id);
-      if (i >= 0) S.famCollapsed.splice(i, 1);
-      else S.famCollapsed.push(b.dataset.id);
-      UI.lastFam = b.dataset.id;
+      const i = state.famCollapsed.indexOf(button.dataset.id);
+      if (i >= 0) state.famCollapsed.splice(i, 1);
+      else state.famCollapsed.push(button.dataset.id);
+      UI.lastFam = button.dataset.id;
       drawTree();
-      if (!centerOnGroup(b.dataset.id)) fitTree();
+      if (!centerOnGroup(button.dataset.id)) fitTree();
       save();
       break;
     }
     case 'fam-focus': {
-      const on = UI.famFocus !== b.dataset.id;
-      UI.famFocus = on ? b.dataset.id : null;
-      UI.lastFam = b.dataset.id;
+      const on = UI.famFocus !== button.dataset.id;
+      UI.famFocus = on ? button.dataset.id : null;
+      UI.lastFam = button.dataset.id;
       renderRail();
       if (UI.view === 'timeline') {
-        drawGantt();
+        drawTimeline();
         break;
       }
       drawTree();
-      if (on || !centerOnGroup(b.dataset.id)) fitTree();
+      if (on || !centerOnGroup(button.dataset.id)) fitTree();
       break;
     }
     case 'fam-edit':
-      UI.famEdit = b.dataset.id;
+      UI.famEdit = button.dataset.id;
       UI.fdAlong = [];
       UI.fdText = '';
-      renderFamDlg();
+      renderGroupDialog();
       $('#famDlg').hidden = false;
       break;
     case 'fam-done':
@@ -5841,77 +5912,77 @@ function act(a, b, e) {
       UI.famEdit = null;
       break;
     case 'fam-del': {
-      if (!b.dataset.armed) {
-        b.dataset.armed = '1';
-        b.textContent = 'Click again to delete';
+      if (!button.dataset.armed) {
+        button.dataset.armed = '1';
+        button.textContent = 'Click again to delete';
         break;
       }
       const id = UI.famEdit;
-      S.families = S.families.filter(f => f.id !== id);
-      S.families.forEach(f => {
+      state.families = state.families.filter(f => f.id !== id);
+      state.families.forEach(f => {
         if (f.parent === id) delete f.parent;
       });
-      S.famCollapsed = S.famCollapsed.filter(x => x !== id);
+      state.famCollapsed = state.famCollapsed.filter(x => x !== id);
       if (UI.famFocus === id) UI.famFocus = null;
       if (UI.fFam === id) UI.fFam = null;
       UI.famEdit = null;
       $('#famDlg').hidden = true;
-      famChanged();
+      groupsChanged();
       break;
     }
     case 'fam-rm-origin': {
-      const f = famById(UI.famEdit);
+      const f = groupById(UI.famEdit);
       if (f) {
-        f.origins = f.origins.filter(x => x !== b.dataset.id);
-        famChanged();
+        f.origins = f.origins.filter(x => x !== button.dataset.id);
+        groupsChanged();
       }
       break;
     }
     case 'fam-use-sel': {
-      const f = famById(UI.famEdit);
+      const f = groupById(UI.famEdit);
       if (f && UI.sel && !f.origins.includes(UI.sel)) {
         f.origins.push(UI.sel);
-        famChanged();
+        groupsChanged();
       }
       break;
     }
     case 'fam-add-origin': {
-      const f = famById(UI.famEdit);
-      if (f && !f.origins.includes(b.dataset.id)) {
-        f.origins.push(b.dataset.id);
-        famChanged();
+      const f = groupById(UI.famEdit);
+      if (f && !f.origins.includes(button.dataset.id)) {
+        f.origins.push(button.dataset.id);
+        groupsChanged();
       }
       break;
     }
     case 'fam-rm-manual': {
-      const f = famById(UI.famEdit);
+      const f = groupById(UI.famEdit);
       if (f) {
-        f.manual = f.manual.filter(x => x !== b.dataset.id);
-        famChanged();
+        f.manual = f.manual.filter(x => x !== button.dataset.id);
+        groupsChanged();
       }
       break;
     }
     case 'fam-restore': {
-      const f = famById(UI.famEdit);
+      const f = groupById(UI.famEdit);
       if (f) {
-        f.excl = f.excl.filter(x => x !== b.dataset.id);
-        famChanged();
+        f.excl = f.excl.filter(x => x !== button.dataset.id);
+        groupsChanged();
       }
       break;
     }
     case 'fd-add-along':
-      if (!UI.fdAlong.includes(b.dataset.id)) UI.fdAlong.push(b.dataset.id);
-      renderFamDlg();
+      if (!UI.fdAlong.includes(button.dataset.id)) UI.fdAlong.push(button.dataset.id);
+      renderGroupDialog();
       break;
     case 'fd-rm-along':
-      UI.fdAlong = UI.fdAlong.filter(x => x !== b.dataset.id);
-      renderFamDlg();
+      UI.fdAlong = UI.fdAlong.filter(x => x !== button.dataset.id);
+      renderGroupDialog();
       break;
     case 'fam-add-people': {
-      const f = famById(UI.famEdit);
+      const f = groupById(UI.famEdit);
       const names = parseNames(UI.fdText);
       if (!f || !names.length) break;
-      const est = UI.fdAlong.length ? estimateFrom(UI.fdAlong) : null;
+      const est = UI.fdAlong.length ? estimateGenerationFrom(UI.fdAlong) : null;
       names.forEach(nm => {
         const n = {
           id: uid('n'),
@@ -5935,33 +6006,33 @@ function act(a, b, e) {
             n.sEst = true;
           }
         }
-        S.nodes.push(n);
+        state.nodes.push(n);
         f.manual.push(n.id);
       });
       UI.fdText = '';
-      famChanged();
+      groupsChanged();
       break;
     }
     case 'fam-leave': {
-      const f = famById(b.dataset.id),
+      const f = groupById(button.dataset.id),
         id = UI.sel;
       if (!f || !id) break;
       if (f.manual.includes(id)) f.manual = f.manual.filter(x => x !== id);
       else if (!f.excl.includes(id)) f.excl.push(id);
-      famChanged();
+      groupsChanged();
       break;
     }
     case 'ins-add-along':
-      if (!UI.along.includes(b.dataset.id)) UI.along.push(b.dataset.id);
-      renderInsp();
+      if (!UI.along.includes(button.dataset.id)) UI.along.push(button.dataset.id);
+      renderInspector();
       break;
     case 'ins-rm-along':
-      UI.along = UI.along.filter(x => x !== b.dataset.id);
-      renderInsp();
+      UI.along = UI.along.filter(x => x !== button.dataset.id);
+      renderInspector();
       break;
     case 'ins-apply-along': {
-      const it = curItem();
-      const est = UI.along.length ? estimateFrom(UI.along) : null;
+      const it = selectedItem();
+      const est = UI.along.length ? estimateGenerationFrom(UI.along) : null;
       if (!it || !est) break;
       it.gen = est.gen;
       it.genEst = true;
@@ -5970,44 +6041,44 @@ function act(a, b, e) {
         it.sEst = true;
       }
       UI.along = [];
-      famChanged();
+      groupsChanged();
       break;
     }
     case 'rm-edge':
-      S.edges = S.edges.filter(x => x.id !== b.dataset.id);
-      renderInsp();
+      state.edges = state.edges.filter(x => x.id !== button.dataset.id);
+      renderInspector();
       renderCanvas();
       save();
       break;
     case 'add-edge':
-      addEdge(b.dataset.id);
+      addConnection(button.dataset.id);
       break;
     case 'clr': {
-      const it = curItem();
+      const it = selectedItem();
       if (!it) break;
-      const k = b.dataset.k;
+      const k = button.dataset.k;
       it[k] = null;
       it[k + 'Est'] = false;
-      renderInsp();
+      renderInspector();
       touched(true);
       break;
     }
     case 'del':
-      if (b.dataset.armed) {
-        deleteCurrent();
+      if (button.dataset.armed) {
+        deleteSelected();
       } else {
-        b.dataset.armed = '1';
-        b.textContent = 'Click again to delete';
+        button.dataset.armed = '1';
+        button.textContent = 'Click again to delete';
         setTimeout(function () {
-          if (b.isConnected) {
-            delete b.dataset.armed;
-            b.textContent = 'Delete ' + (UI.kind === 'node' ? 'person' : 'event');
+          if (button.isConnected) {
+            delete button.dataset.armed;
+            button.textContent = 'Delete ' + (UI.kind === 'node' ? 'person' : 'event');
           }
         }, 3000);
       }
       break;
     case 'close-insp':
-      select(null, null);
+      selectItem(null, null);
       break;
     case 'open-rail':
       document.body.classList.add('rail-open');
@@ -6017,7 +6088,7 @@ function act(a, b, e) {
       document.body.classList.remove('insp-open');
       break;
     case 'open-data':
-      openData();
+      openDataDialog();
       break;
     case 'close-data':
       $('#dlg').hidden = true;
@@ -6027,7 +6098,7 @@ function act(a, b, e) {
       const p2 = n => (n < 10 ? '0' : '') + n;
       const name =
         'genealogy-timeline-' + d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + '.json';
-      saveFile(name, exportText()).then(function (r) {
+      saveFile(name, exportJson()).then(function (r) {
         $('#dlgMsg').textContent =
           r === 'saved'
             ? 'Saved ' + name + '.'
@@ -6041,28 +6112,28 @@ function act(a, b, e) {
     }
     case 'pack': {
       UI.pack = !UI.pack;
-      b.classList.toggle('on', UI.pack);
-      b.setAttribute('aria-pressed', UI.pack);
+      button.classList.toggle('on', UI.pack);
+      button.setAttribute('aria-pressed', UI.pack);
       savePrefs();
       drawTree();
-      if (UI.kind === 'node' && UI.sel) centerOn(UI.sel);
+      if (UI.kind === 'node' && UI.sel) centerTreeOn(UI.sel);
       else fitTree();
       break;
     }
     case 'tl-links':
       UI.tlLinks = !UI.tlLinks;
       savePrefs();
-      drawGantt();
+      drawTimeline();
       break;
     case 'tl-unfocus':
       UI.tlFocus = null;
-      drawGantt();
-      renderInsp();
+      drawTimeline();
+      renderInspector();
       break;
     case 'tl-bn': {
       UI.tlBnMin = !UI.tlBnMin;
-      drawGantt();
-      if (e && e.detail === 0) {
+      drawTimeline();
+      if (event && event.detail === 0) {
         const t = $('#tlBanner .bn-tg');
         if (t) t.focus();
       }
@@ -6071,15 +6142,17 @@ function act(a, b, e) {
     case 'focus': {
       if (!UI.sel) break;
       if (UI.view === 'timeline') {
-        tlFocusOn(UI.sel, UI.kind);
+        focusTimelineOn(UI.sel, UI.kind);
         break;
       }
       if (UI.kind !== 'node') break;
       const keep = new Set([UI.sel].concat(ancestors(UI.sel)));
-      COL = new Set(S.nodes.filter(n => (M.kids.get(n.id) || []).length && !keep.has(n.id)).map(n => n.id));
+      collapsedIds = new Set(
+        state.nodes.filter(n => (index.kids.get(n.id) || []).length && !keep.has(n.id)).map(n => n.id)
+      );
       document.body.classList.remove('insp-open');
       drawTree();
-      centerOn(UI.sel, 0.9);
+      centerTreeOn(UI.sel, 0.9);
       save();
       break;
     }
@@ -6091,41 +6164,41 @@ function act(a, b, e) {
       }
       break;
     case 'import-cancel':
-      PEND = null;
-      renderConfirm();
+      pendingImport = null;
+      renderImportConfirm();
       $('#dlgMsg').textContent = 'Nothing was changed.';
       break;
     case 'import-ok': {
-      if (!PEND) break;
-      const p = PEND,
-        ok = snapshot('Before loading ' + p.label);
-      if (!ok && !b.dataset.force) {
+      if (!pendingImport) break;
+      const p = pendingImport,
+        ok = saveSafetyCopy('Before loading ' + p.label);
+      if (!ok && !button.dataset.force) {
         p.failed = true;
-        renderConfirm();
+        renderImportConfirm();
         break;
       }
       try {
         loadData(clone(p.d));
       } catch (err) {
-        PEND = null;
-        renderConfirm();
+        pendingImport = null;
+        renderImportConfirm();
         $('#dlgMsg').textContent = 'Could not load: ' + err.message;
         break;
       }
-      PEND = null;
-      renderConfirm();
+      pendingImport = null;
+      renderImportConfirm();
       $('#dlg').hidden = true;
-      toast('Loaded ' + p.label + '.', ok ? [{ label: 'Undo', act: 'restore-backup', i: 0 }] : [], 15000);
+      showToast('Loaded ' + p.label + '.', ok ? [{ label: 'Undo', act: 'restore-backup', i: 0 }] : [], 15000);
       break;
     }
     case 'restore-backup':
-      restoreBackup(+b.dataset.i || 0);
+      restoreBackup(+button.dataset.i || 0);
       break;
     case 'toast-x':
       $('#toast').hidden = true;
       break;
     case 'reset':
-      stageImport(clone(SEED), BLANK ? 'a clear start' : 'the sample data', 'reset');
+      stageImport(clone(SEED), STARTS_BLANK ? 'a clear start' : 'the sample data', 'reset');
       break;
   }
 }
@@ -6133,13 +6206,13 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
   if (!b || (b.id === 'scrim' && false)) return;
   if (b.closest('#treeSvg')) return;
-  act(b.dataset.act, b, e);
+  handleAction(b.dataset.act, b, e);
 });
-let qTimer = null;
+let searchTimerId = null;
 $('#q').addEventListener('input', e => {
   UI.q = e.target.value.trim();
-  clearTimeout(qTimer);
-  qTimer = setTimeout(() => {
+  clearTimeout(searchTimerId);
+  searchTimerId = setTimeout(() => {
     renderRail();
     renderCanvas();
   }, 180);
@@ -6149,7 +6222,7 @@ function loadPrefs() {
     const p = JSON.parse(localStorage.getItem('gtm-prefs-v1') || 'null');
     if (p) {
       if (p.cols === 'depth' || p.cols === 'gen') UI.cols = p.cols;
-      if (DENS[p.dens]) UI.dens = p.dens;
+      if (DENSITIES[p.dens]) UI.dens = p.dens;
       if (typeof p.pack === 'boolean') UI.pack = p.pack;
       if (typeof p.tlLinks === 'boolean') UI.tlLinks = p.tlLinks;
     }
@@ -6166,23 +6239,23 @@ function savePrefs() {
 $('#secCircles').addEventListener('input', e => {
   const t = e.target;
   if (!t.classList.contains('cc-col')) return;
-  const c = S.circles.find(x => x.id === t.dataset.cid);
+  const c = state.circles.find(x => x.id === t.dataset.cid);
   if (!c) return;
   c.color = t.value;
   reindex();
   renderCanvas(true);
-  renderInsp();
+  renderInspector();
   save();
 });
 $('#secCircles').addEventListener('change', e => {
   const t = e.target;
   if (!t.classList.contains('cc-name')) return;
-  const c = S.circles.find(x => x.id === t.dataset.cid);
+  const c = state.circles.find(x => x.id === t.dataset.cid);
   if (!c) return;
   c.name = (t.value || '').trim() || c.name;
   reindex();
   renderRail();
-  renderInsp();
+  renderInspector();
   renderCanvas(true);
   save();
 });
@@ -6194,7 +6267,7 @@ $('#legend').addEventListener('input', e => {
   if (!k) return;
   const ul = lineById(k);
   if (ul) ul.color = e.target.value;
-  else (S.lineStyles[k] = S.lineStyles[k] || {}).color = e.target.value;
+  else (state.lineStyles[k] = state.lineStyles[k] || {}).color = e.target.value;
   applyLineStyles();
   const sv = document.querySelector('.lg [data-act=edit-line][data-id="' + k + '"]');
   const ln = sv && sv.parentNode.querySelector('line');
@@ -6207,7 +6280,7 @@ $('#legend').addEventListener('change', e => {
     const ul = lineById(d.ldash);
     if (ul) ul.dash = e.target.value || 'solid';
     else {
-      const o = (S.lineStyles[d.ldash] = S.lineStyles[d.ldash] || {});
+      const o = (state.lineStyles[d.ldash] = state.lineStyles[d.ldash] || {});
       if (e.target.value) o.dash = e.target.value;
       else delete o.dash;
     }
@@ -6220,7 +6293,7 @@ $('#legend').addEventListener('change', e => {
   } else return;
   applyLineStyles();
   renderLegend();
-  renderInsp();
+  renderInspector();
   save();
 });
 $('#cols').addEventListener('change', e => {
@@ -6234,7 +6307,7 @@ $('#dens').addEventListener('change', e => {
   savePrefs();
   setDensity(UI.dens);
   drawTree();
-  if (UI.kind === 'node' && UI.sel) centerOn(UI.sel);
+  if (UI.kind === 'node' && UI.sel) centerTreeOn(UI.sel);
   else fitTree();
 });
 /* Open the tree down to N levels: everything deeper is folded into its parent, with a +N badge. */
@@ -6247,20 +6320,22 @@ $('#lvl').addEventListener('change', e => {
     let d = 0,
       x = id,
       g = 0;
-    while (M.par.has(x) && g++ < 900) {
+    while (index.par.has(x) && g++ < 900) {
       d++;
-      x = M.par.get(x);
+      x = index.par.get(x);
     }
     return d;
   };
-  COL = new Set(S.nodes.filter(x => (M.kids.get(x.id) || []).length && depth(x.id) >= n - 1).map(x => x.id));
+  collapsedIds = new Set(
+    state.nodes.filter(x => (index.kids.get(x.id) || []).length && depth(x.id) >= n - 1).map(x => x.id)
+  );
   drawTree();
   fitTree();
   save();
 });
 $('#grp').addEventListener('change', e => {
   UI.group = e.target.value;
-  drawGantt();
+  drawTimeline();
 });
 $('#dlgFile').addEventListener('change', e => {
   const f = e.target.files && e.target.files[0];
@@ -6279,12 +6354,12 @@ $('#dlgFile').addEventListener('change', e => {
 $('#famDlg').addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'fdQ')
-    $('#fdRes').innerHTML = personResults(
+    $('#fdRes').innerHTML = personSearchResults(
       t.value,
       'fam-add-origin',
-      new Set((famById(UI.famEdit) || { origins: [] }).origins)
+      new Set((groupById(UI.famEdit) || { origins: [] }).origins)
     );
-  else if (t.id === 'fdAQ') $('#fdARes').innerHTML = personResults(t.value, 'fd-add-along', new Set(UI.fdAlong));
+  else if (t.id === 'fdAQ') $('#fdARes').innerHTML = personSearchResults(t.value, 'fd-add-along', new Set(UI.fdAlong));
   else if (t.id === 'fdText') {
     UI.fdText = t.value;
     const n = parseNames(t.value).length,
@@ -6297,11 +6372,11 @@ $('#famDlg').addEventListener('input', e => {
 });
 $('#famDlg').addEventListener('change', e => {
   const t = e.target,
-    f = famById(UI.famEdit);
+    f = groupById(UI.famEdit);
   if (!f) return;
   if (t.id === 'famName') {
     f.name = t.value.trim() || 'Group';
-    famChanged();
+    groupsChanged();
   } else if (t.id === 'famColor') {
     f.color = t.value;
     renderRail();
@@ -6311,7 +6386,7 @@ $('#famDlg').addEventListener('change', e => {
     if (t.value === 'auto') delete f.parent;
     else if (t.value === 'none') f.parent = '';
     else f.parent = t.value;
-    famChanged();
+    groupsChanged();
   }
 });
 $('#famDlg').addEventListener('click', e => {
@@ -6323,14 +6398,14 @@ $('#famDlg').addEventListener('click', e => {
 $('#secFams').addEventListener('input', e => {
   if (e.target.id === 'famQ') {
     UI.famQ = e.target.value;
-    updateFamList();
+    updateGroupList();
   }
 });
 $('#secFams').addEventListener('keydown', e => {
   if (e.target.id === 'famQ' && e.key === 'Escape' && e.target.value) {
     e.target.value = '';
     UI.famQ = '';
-    updateFamList();
+    updateGroupList();
     e.stopPropagation();
   }
 });
@@ -6347,22 +6422,22 @@ $('#secFams').addEventListener('change', e => {
 });
 $('#insp').addEventListener('change', e => {
   if (e.target.id === 'famJoin' && e.target.value) {
-    const f = famById(e.target.value);
+    const f = groupById(e.target.value);
     const id = UI.sel;
     if (f && id) {
       f.excl = f.excl.filter(x => x !== id);
-      if (!(M.fam.get(f.id) || new Set()).has(id) || true) {
+      if (!(index.fam.get(f.id) || new Set()).has(id) || true) {
         if (!f.manual.includes(id)) f.manual.push(id);
       }
-      famChanged();
+      groupsChanged();
     }
   }
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
-    if (PEND) {
-      PEND = null;
-      renderConfirm();
+    if (pendingImport) {
+      pendingImport = null;
+      renderImportConfirm();
     }
     $('#dlg').hidden = true;
     $('#famDlg').hidden = true;
@@ -6375,7 +6450,7 @@ if (typeof ResizeObserver !== 'undefined') {
   new ResizeObserver(() => {
     clearTimeout(t);
     t = setTimeout(() => {
-      if (UI.view === 'timeline') drawGantt();
+      if (UI.view === 'timeline') drawTimeline();
     }, 60);
   }).observe($('#canvas'));
 }
@@ -6393,14 +6468,14 @@ $('#btnReset').textContent = RESET_LABEL;
 reindex();
 renderAll();
 syncView();
-initialTree();
-fitData();
+showInitialTree();
+fitTimelineToData();
 setStatus(
   (function () {
     try {
-      return localStorage.getItem(KEY) ? 'Saved in this browser' : BLANK ? 'Empty' : 'Sample data';
+      return localStorage.getItem(KEY) ? 'Saved in this browser' : STARTS_BLANK ? 'Empty' : 'Sample data';
     } catch (e) {
-      return BLANK ? 'Empty' : 'Sample data';
+      return STARTS_BLANK ? 'Empty' : 'Sample data';
     }
   })()
 );
@@ -6412,42 +6487,42 @@ window.__gtm = {
     drawTree();
   },
   fam: function (id) {
-    return M.fam.get(id);
+    return index.fam.get(id);
   },
   famDepth: function (id) {
-    return M.famDepth.get(id);
+    return index.famDepth.get(id);
   },
   famParent: function (id) {
-    return M.famParent.get(id);
+    return index.famParent.get(id);
   },
   layout: function () {
-    return L;
+    return lastLayout;
   },
-  select: select,
+  select: selectItem,
   toggleCOL: function (id) {
-    if (COL.has(id)) COL.delete(id);
-    else COL.add(id);
+    if (collapsedIds.has(id)) collapsedIds.delete(id);
+    else collapsedIds.add(id);
   },
   parOf: function (id) {
-    return M.par.get(id);
+    return index.par.get(id);
   },
   tyOf: function (id) {
-    return M.treeType.get(id);
+    return index.treeType.get(id);
   },
   S: function () {
-    return S;
+    return state;
   },
   UI: UI,
-  select: select,
-  act: act,
-  drawGantt: drawGantt,
+  select: selectItem,
+  act: handleAction,
+  drawGantt: drawTimeline,
   drawTree: drawTree,
   layout: function () {
-    return L;
+    return lastLayout;
   },
-  fromP: fromP,
-  toP: toP,
-  spanText: spanText,
+  fromP: fromDecimalYear,
+  toP: toDecimalYear,
+  spanText: dateSpanText,
   syncView: syncView,
 };
 })();

@@ -1,5 +1,5 @@
 /* ---------- Data dialog ---------- */
-const exportText = () => JSON.stringify(Object.assign({}, S, { collapsed: Array.from(COL) }), null, 1);
+const exportJson = () => JSON.stringify(Object.assign({}, state, { collapsed: Array.from(collapsedIds) }), null, 1);
 /* Saves a file: the claude.ai download capability when present, the share sheet on iPad/iPhone, else a normal browser download. */
 async function saveFile(name, text) {
   try {
@@ -41,26 +41,26 @@ async function saveFile(name, text) {
     return 'failed';
   }
 }
-function openData() {
-  PEND = null;
-  $('#dlgText').value = exportText();
+function openDataDialog() {
+  pendingImport = null;
+  $('#dlgText').value = exportJson();
   $('#dlgMsg').textContent = '';
-  renderConfirm();
+  renderImportConfirm();
   renderBackups();
   $('#dlg').hidden = false;
 }
 
 /* ---------- Safety copies, confirmation and undo ---------- */
 const BKEY = 'gtm-backups-v1';
-let PEND = null,
-  toastTimer = null;
-function toast(msg, acts, ms) {
+let pendingImport = null,
+  toastTimerId = null;
+function showToast(message, actions, durationMs) {
   const t = $('#toast');
   t.innerHTML =
     '<span>' +
-    esc(msg) +
+    esc(message) +
     '</span>' +
-    (acts || [])
+    (actions || [])
       .map(
         a =>
           '<button class="btn sm" data-act="' +
@@ -74,16 +74,16 @@ function toast(msg, acts, ms) {
       .join('') +
     '<button class="icon" data-act="toast-x" aria-label="Dismiss" style="color:inherit">&times;</button>';
   t.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
+  clearTimeout(toastTimerId);
+  toastTimerId = setTimeout(() => {
     t.hidden = true;
-  }, ms || 8000);
+  }, durationMs || 8000);
 }
-const when = t => {
+const formatTimestamp = timestamp => {
   try {
-    return new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+    return new Date(timestamp).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   } catch (e) {
-    return new Date(t).toString();
+    return new Date(timestamp).toString();
   }
 };
 function readBackups() {
@@ -95,9 +95,15 @@ function readBackups() {
   }
 }
 /* Keeps the last few versions in this browser. Returns false if the browser had no room. */
-function snapshot(label) {
-  if (!S.nodes.length && !S.events.length) return true;
-  const rec = { t: Date.now(), label: label, people: S.nodes.length, events: S.events.length, data: exportText() };
+function saveSafetyCopy(label) {
+  if (!state.nodes.length && !state.events.length) return true;
+  const rec = {
+    t: Date.now(),
+    label: label,
+    people: state.nodes.length,
+    events: state.events.length,
+    data: exportJson(),
+  };
   let list = [rec].concat(readBackups()).slice(0, 4);
   while (list.length > 1 && list.reduce((n, x) => n + x.data.length, 0) > 3.2e6) list.pop();
   for (;;) {
@@ -110,22 +116,22 @@ function snapshot(label) {
     }
   }
 }
-function stageImport(d, label, kind) {
-  if (!d || !Array.isArray(d.nodes) || !Array.isArray(d.edges))
+function stageImport(data, label, kind) {
+  if (!data || !Array.isArray(data.nodes) || !Array.isArray(data.edges))
     throw new Error('This does not look like a Genealogy Timeline Maker export.');
-  PEND = { d: d, label: label, kind: kind || 'import', failed: false };
+  pendingImport = { d: data, label: label, kind: kind || 'import', failed: false };
   $('#dlgMsg').textContent = '';
-  renderConfirm();
+  renderImportConfirm();
 }
-function renderConfirm() {
+function renderImportConfirm() {
   const el = $('#dlgConfirm');
   if (!el) return;
-  if (!PEND) {
+  if (!pendingImport) {
     el.hidden = true;
     el.innerHTML = '';
     return;
   }
-  let d = PEND.d;
+  let d = pendingImport.d;
   try {
     d = normalize(clone(d));
   } catch (e) {}
@@ -138,9 +144,9 @@ function renderConfirm() {
     ' event' +
     (e === 1 ? '' : 's') +
     (g ? ' and ' + g + ' group' + (g === 1 ? '' : 's') : '');
-  const mine = cnt(S.nodes.length, S.events.length, S.families.length),
+  const mine = cnt(state.nodes.length, state.events.length, state.families.length),
     theirs = cnt(d.nodes.length, (d.events || []).length, (d.families || []).length);
-  const clear = PEND.kind === 'reset' && BLANK;
+  const clear = pendingImport.kind === 'reset' && STARTS_BLANK;
   el.hidden = false;
   el.innerHTML =
     '<b>' +
@@ -151,18 +157,18 @@ function renderConfirm() {
     '</b>. ' +
     (clear
       ? 'This will leave an empty tree.'
-      : 'Loading ' + esc(PEND.label) + ' will replace them with <b>' + esc(theirs) + '</b>.') +
+      : 'Loading ' + esc(pendingImport.label) + ' will replace them with <b>' + esc(theirs) + '</b>.') +
     '</div>' +
     '<div class="note" style="margin:0">' +
-    (PEND.failed
+    (pendingImport.failed
       ? '<b>This browser has no room for a safety copy.</b> Download your current data first, or replace without a copy.'
       : 'A copy of your current data is kept in this browser first, so you can undo this afterwards.') +
     '</div>' +
     '<div class="row"><button class="btn" data-act="download">Download current data first</button><span class="grow"></span><button class="btn" data-act="import-cancel">Cancel</button>' +
     '<button class="btn danger" data-act="import-ok"' +
-    (PEND.failed ? ' data-force="1"' : '') +
+    (pendingImport.failed ? ' data-force="1"' : '') +
     '>' +
-    (PEND.failed ? 'Replace without a copy' : clear ? 'Erase everything' : 'Replace') +
+    (pendingImport.failed ? 'Replace without a copy' : clear ? 'Erase everything' : 'Replace') +
     '</button></div>';
 }
 function renderBackups() {
@@ -178,7 +184,7 @@ function renderBackups() {
           .map(
             (b, i) =>
               '<div class="bk"><span class="nm">' +
-              esc(when(b.t)) +
+              esc(formatTimestamp(b.t)) +
               '<div class="sub">' +
               esc(b.label) +
               ' · ' +
@@ -196,9 +202,9 @@ function renderBackups() {
           .join('')
       : '<div class="note">None yet.</div>');
 }
-function restoreBackup(i) {
+function restoreBackup(backupIndex) {
   const list = readBackups(),
-    b = list[i];
+    b = list[backupIndex];
   if (!b) return;
   let d;
   try {
@@ -207,7 +213,7 @@ function restoreBackup(i) {
     $('#dlgMsg').textContent = 'That copy could not be read.';
     return;
   }
-  const ok = snapshot('Before restoring ' + when(b.t));
+  const ok = saveSafetyCopy('Before restoring ' + formatTimestamp(b.t));
   if (!ok) {
     $('#dlgMsg').textContent =
       'This browser has no room for a safety copy of what you have now, so nothing was changed. Download it first.';
@@ -215,10 +221,14 @@ function restoreBackup(i) {
   }
   loadData(d);
   renderBackups();
-  if (!$('#dlg').hidden) $('#dlgText').value = exportText();
-  toast('Restored the version from ' + when(b.t) + '.', [{ label: 'Undo', act: 'restore-backup', i: 0 }], 12000);
+  if (!$('#dlg').hidden) $('#dlgText').value = exportJson();
+  showToast(
+    'Restored the version from ' + formatTimestamp(b.t) + '.',
+    [{ label: 'Undo', act: 'restore-backup', i: 0 }],
+    12000
+  );
 }
-function loadData(d) {
+function loadData(data) {
   UI.tlFocus = null;
   UI.famFocus = null;
   UI.fFam = null;
@@ -227,11 +237,11 @@ function loadData(d) {
   UI.along = [];
   UI.fdAlong = [];
   UI.fdText = '';
-  if (!d || !Array.isArray(d.nodes) || !Array.isArray(d.edges))
+  if (!data || !Array.isArray(data.nodes) || !Array.isArray(data.edges))
     throw new Error('This does not look like a Genealogy Timeline Maker export.');
-  S = normalize(d);
+  state = normalize(data);
   applyLineStyles();
-  COL = new Set(S.collapsed);
+  collapsedIds = new Set(state.collapsed);
   UI.sel = null;
   UI.kind = null;
   UI.fTag = null;
@@ -241,6 +251,6 @@ function loadData(d) {
   reindex();
   renderAll();
   syncView();
-  initialTree();
+  showInitialTree();
   save();
 }

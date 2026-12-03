@@ -1,6 +1,6 @@
 /* ---------- Creating and deleting ---------- */
-function addNode() {
-  const parent = UI.kind === 'node' ? M.nodes.get(UI.sel) : null;
+function addPerson() {
+  const parent = UI.kind === 'node' ? index.nodes.get(UI.sel) : null;
   const n = {
     id: uid('n'),
     name: 'New person',
@@ -15,13 +15,13 @@ function addNode() {
     sEst: false,
     eEst: false,
   };
-  S.nodes.push(n);
+  state.nodes.push(n);
   if (parent) {
-    S.edges.push({ id: uid('e'), a: parent.id, b: n.id, type: 'child' });
-    COL.delete(parent.id);
+    state.edges.push({ id: uid('e'), a: parent.id, b: n.id, type: 'child' });
+    collapsedIds.delete(parent.id);
   }
   reindex();
-  select('node', n.id, true);
+  selectItem('node', n.id, true);
   save();
   const f = $('#fName');
   if (f) {
@@ -38,17 +38,17 @@ function addEvent() {
     circles: [],
     notes: '',
     color: '',
-    lane: S.lanes[0] || '',
+    lane: state.lanes[0] || '',
     s: mid,
     e: null,
     sEst: false,
     eEst: false,
   };
-  S.events.push(e);
+  state.events.push(e);
   reindex();
   UI.view = 'timeline';
   syncView();
-  select('event', e.id);
+  selectItem('event', e.id);
   save();
   const f = $('#fName');
   if (f) {
@@ -56,20 +56,20 @@ function addEvent() {
     f.select();
   }
 }
-function deleteCurrent() {
+function deleteSelected() {
   const id = UI.sel;
   if (UI.kind === 'node') {
-    S.families.forEach(f => {
+    state.families.forEach(f => {
       f.origins = f.origins.filter(x => x !== id);
       f.manual = f.manual.filter(x => x !== id);
       f.excl = f.excl.filter(x => x !== id);
     });
-    S.nodes = S.nodes.filter(n => n.id !== id);
-    S.edges = S.edges.filter(e => e.a !== id && e.b !== id);
-    COL.delete(id);
-  } else S.events = S.events.filter(e => e.id !== id);
+    state.nodes = state.nodes.filter(n => n.id !== id);
+    state.edges = state.edges.filter(e => e.a !== id && e.b !== id);
+    collapsedIds.delete(id);
+  } else state.events = state.events.filter(e => e.id !== id);
   reindex();
-  select(null, null);
+  selectItem(null, null);
   renderRail();
   save();
 }

@@ -38,7 +38,7 @@
     if (st.moved) {
       UI.tree.x = st.tx + dx;
       UI.tree.y = st.ty + dy;
-      applyTree();
+      applyTreeTransform();
     }
   });
   const end = e => {
@@ -50,9 +50,9 @@
       const tg = st.target && st.target.closest && st.target.closest('[data-tg]');
       const nd = st.target && st.target.closest && st.target.closest('[data-id]');
       if (tg) toggleNode(tg.dataset.tg);
-      else if (nd) select('node', nd.dataset.id);
+      else if (nd) selectItem('node', nd.dataset.id);
       else if (UI.sel) {
-        select(null, null);
+        selectItem(null, null);
       }
     }
     if (ptrs.size === 0) st = null;
@@ -86,7 +86,7 @@
       }
       UI.tree.x -= dx;
       UI.tree.y -= dy;
-      applyTree();
+      applyTreeTransform();
     },
     { passive: false }
   );
@@ -112,48 +112,48 @@
   });
 })();
 function toggleNode(id) {
-  if (!(M.kids.get(id) || []).length) return;
+  if (!(index.kids.get(id) || []).length) return;
   /* The +N beside a folded group opens that group: its fold turns off and the branch expands. */
-  const fid = FC.get(id);
-  if (fid && !FK) {
+  const fid = foldedGroupOf.get(id);
+  if (fid && !focusedGroupKeep) {
     unfoldGroup(fid);
-    COL.delete(id);
+    collapsedIds.delete(id);
     UI.lastFam = fid;
     drawTree();
     renderRail();
-    centerOn(id, 0.8);
+    centerTreeOn(id, 0.8);
     save();
     return;
   }
-  if (COL.has(id)) COL.delete(id);
-  else COL.add(id);
+  if (collapsedIds.has(id)) collapsedIds.delete(id);
+  else collapsedIds.add(id);
   drawTree();
   save();
 }
-function groupFolded(fid) {
-  return S.famCollapsed.includes(fid) || (UI.famLevel && M.famDepth.get(fid) === UI.famLevel);
+function isGroupFolded(groupId) {
+  return state.famCollapsed.includes(groupId) || (UI.famLevel && index.famDepth.get(groupId) === UI.famLevel);
 }
-function unfoldGroup(fid) {
-  if (UI.famLevel && M.famDepth.get(fid) === UI.famLevel) {
-    S.families.forEach(f => {
-      if (f.id !== fid && M.famDepth.get(f.id) === UI.famLevel && !S.famCollapsed.includes(f.id))
-        S.famCollapsed.push(f.id);
+function unfoldGroup(groupId) {
+  if (UI.famLevel && index.famDepth.get(groupId) === UI.famLevel) {
+    state.families.forEach(f => {
+      if (f.id !== groupId && index.famDepth.get(f.id) === UI.famLevel && !state.famCollapsed.includes(f.id))
+        state.famCollapsed.push(f.id);
     });
     UI.famLevel = 0;
   }
-  S.famCollapsed = S.famCollapsed.filter(x => x !== fid);
+  state.famCollapsed = state.famCollapsed.filter(x => x !== groupId);
 }
 /* Make a person visible in the tree: open the branches above them, unfold any group folded around them, and leave show-only if it hides them. */
 function revealNode(id) {
-  ancestors(id).forEach(a => COL.delete(a));
+  ancestors(id).forEach(a => collapsedIds.delete(a));
   let ch = false;
-  (M.famAll.get(id) || []).forEach(fid => {
-    if (groupFolded(fid)) {
+  (index.famAll.get(id) || []).forEach(fid => {
+    if (isGroupFolded(fid)) {
       unfoldGroup(fid);
       ch = true;
     }
   });
-  if (UI.famFocus && !(M.fam.get(UI.famFocus) || new Set()).has(id)) {
+  if (UI.famFocus && !(index.fam.get(UI.famFocus) || new Set()).has(id)) {
     UI.famFocus = null;
     ch = true;
   }

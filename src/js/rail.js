@@ -1,39 +1,40 @@
 /* ---------- Rail ---------- */
-const TAGPAL = ['#2a9d8f', '#c8553d', '#4a7fd0', '#b98a12', '#8c5bc2', '#5b9a3c', '#c2407f', '#d9622b'];
-function catColor(c) {
+const TAG_CATEGORY_PALETTE = ['#2a9d8f', '#c8553d', '#4a7fd0', '#b98a12', '#8c5bc2', '#5b9a3c', '#c2407f', '#d9622b'];
+function tagCategoryColor(category) {
   let h = 0;
-  for (const ch of c || '') h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return TAGPAL[h % TAGPAL.length];
+  for (const ch of category || '') h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return TAG_CATEGORY_PALETTE[h % TAG_CATEGORY_PALETTE.length];
 }
-const BUILTIN = [
+const BUILTIN_LINES = [
   ['pc', 'Parent to child', 'var(--edge)', '#9fb2bc', 'none', 1.5],
   ['spouse', 'Spouse', 'var(--spouse)', '#c0507f', '5 4', 1.5],
   ['desc', 'Descendant (generations skipped)', 'var(--edge)', '#9fb2bc', '13 5', 1.5],
   ['link', 'Other link', 'var(--link)', '#7a8b96', '2 4', 1.5],
   ['anc', 'Parent of a married-in person', 'var(--faint)', '#9aa8b0', '9 3 2 3', 1.5],
 ];
-const DASHES = { solid: 'none', dashed: '8 5', dotted: '1.5 5', dashdot: '9 3 2 3', long: '14 6' };
-const LINECOL = ['#2f9e44', '#2f8fd8', '#c0507f', '#d08a1e', '#7b5fc4', '#1f9d99', '#c4533a', '#6b8e23'];
-const hexOk = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
-const lineById = id => S.lineTypes.find(l => l.id === id);
+const DASH_PATTERNS = { solid: 'none', dashed: '8 5', dotted: '1.5 5', dashdot: '9 3 2 3', long: '14 6' };
+const LINE_PALETTE = ['#2f9e44', '#2f8fd8', '#c0507f', '#d08a1e', '#7b5fc4', '#1f9d99', '#c4533a', '#6b8e23'];
+const isHexColor = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
+const lineById = id => state.lineTypes.find(l => l.id === id);
 /* Every connection can carry a named line. Without one it takes the default look for its kind of connection. */
 function applyLineStyles() {
   let css = '';
-  BUILTIN.forEach(l => {
-    const o = S.lineStyles[l[0]];
+  BUILTIN_LINES.forEach(l => {
+    const o = state.lineStyles[l[0]];
     if (!o) return;
-    const col = hexOk(o.color) ? '.edge.' + l[0] + '{stroke:' + o.color + '}' : '';
-    const da = o.dash && DASHES[o.dash] ? '.edge.' + l[0] + '{stroke-dasharray:' + DASHES[o.dash] + '}' : '';
+    const col = isHexColor(o.color) ? '.edge.' + l[0] + '{stroke:' + o.color + '}' : '';
+    const da =
+      o.dash && DASH_PATTERNS[o.dash] ? '.edge.' + l[0] + '{stroke-dasharray:' + DASH_PATTERNS[o.dash] + '}' : '';
     css += col + da;
   });
-  S.lineTypes.forEach(l => {
+  state.lineTypes.forEach(l => {
     css +=
       '.edge.ln-' +
       l.id +
       '{stroke:' +
       l.color +
       ';stroke-dasharray:' +
-      (DASHES[l.dash] || 'none') +
+      (DASH_PATTERNS[l.dash] || 'none') +
       '}.edge.ln-' +
       l.id +
       ':not(.hl){stroke-width:' +
@@ -48,10 +49,10 @@ function applyLineStyles() {
   }
   st.textContent = css;
 }
-function lineUse() {
+function lineUsageCounts() {
   const u = {};
-  S.edges.forEach(e => {
-    if (!(M.nodes.has(e.a) && M.nodes.has(e.b))) return;
+  state.edges.forEach(e => {
+    if (!(index.nodes.has(e.a) && index.nodes.has(e.b))) return;
     if (e.line) u['L' + e.line] = (u['L' + e.line] || 0) + 1;
     const k =
       e.type === 'child' || e.type === 'legal'
@@ -65,20 +66,20 @@ function lineUse() {
               : null;
     if (k) u[k] = (u[k] || 0) + 1;
   });
-  M.treeType.forEach(t => {
+  index.treeType.forEach(t => {
     if (t === 'reverse') u.anc = (u.anc || 0) + 1;
   });
   return u;
 }
-const lineSvg = (col, da, w) =>
+const lineSample = (color, dashArray, width) =>
   '<svg viewBox="0 0 34 8" aria-hidden="true"><line x1="1" y1="4" x2="33" y2="4" style="stroke:' +
-  col +
+  color +
   ';stroke-width:' +
-  w +
+  width +
   ';stroke-dasharray:' +
-  da +
+  dashArray +
   ';stroke-linecap:round"/></svg>';
-const DASHOPTS = [
+const DASH_OPTIONS = [
   ['solid', 'Solid'],
   ['dashed', 'Dashed'],
   ['dotted', 'Dotted'],
@@ -86,17 +87,17 @@ const DASHOPTS = [
   ['long', 'Long dash'],
 ];
 function renderLegend() {
-  if (!M || !M.treeType) return;
-  const u = lineUse();
+  if (!index || !index.treeType) return;
+  const u = lineUsageCounts();
   let h = '';
-  BUILTIN.forEach(l => {
+  BUILTIN_LINES.forEach(l => {
     if (l[0] !== 'pc' && !u[l[0]] && UI.editLine !== l[0]) return;
-    const o = S.lineStyles[l[0]] || {};
-    const col = hexOk(o.color) ? o.color : l[2];
-    const da = o.dash && DASHES[o.dash] ? DASHES[o.dash] : l[4];
+    const o = state.lineStyles[l[0]] || {};
+    const col = isHexColor(o.color) ? o.color : l[2];
+    const da = o.dash && DASH_PATTERNS[o.dash] ? DASH_PATTERNS[o.dash] : l[4];
     h +=
       '<span class="lg">' +
-      lineSvg(col, da, l[5]) +
+      lineSample(col, da, l[5]) +
       '<span class="nm">' +
       l[1] +
       '</span><button class="icon" data-act="edit-line" data-id="' +
@@ -109,22 +110,22 @@ function renderLegend() {
         '<div class="lgedit"><input type="color" data-lcol="' +
         l[0] +
         '" value="' +
-        (hexOk(o.color) ? o.color : l[3]) +
+        (isHexColor(o.color) ? o.color : l[3]) +
         '" aria-label="Line colour"><select data-ldash="' +
         l[0] +
         '" aria-label="Line style"><option value="">Default style</option>' +
-        DASHOPTS.map(
+        DASH_OPTIONS.map(
           d => '<option value="' + d[0] + '"' + (o.dash === d[0] ? ' selected' : '') + '>' + d[1] + '</option>'
         ).join('') +
         '</select><button class="btn sm ghost" data-act="reset-line" data-id="' +
         l[0] +
         '">Reset</button></div>';
   });
-  S.lineTypes.forEach(l => {
+  state.lineTypes.forEach(l => {
     const n = u['L' + l.id] || 0;
     h +=
       '<span class="lg">' +
-      lineSvg(l.color, DASHES[l.dash] || 'none', l.w) +
+      lineSample(l.color, DASH_PATTERNS[l.dash] || 'none', l.w) +
       '<span class="nm">' +
       esc(l.name) +
       '</span><span class="ct" style="font-size:11px;color:var(--faint)">' +
@@ -147,7 +148,7 @@ function renderLegend() {
         '" aria-label="Line colour"><select data-ldash="' +
         l.id +
         '" aria-label="Line style">' +
-        DASHOPTS.map(
+        DASH_OPTIONS.map(
           d => '<option value="' + d[0] + '"' + (l.dash === d[0] ? ' selected' : '') + '>' + d[1] + '</option>'
         ).join('') +
         '</select><select data-lw="' +
@@ -177,7 +178,7 @@ function renderLegend() {
 function renderChecks() {
   const el = $('#secChecks');
   if (!el) return;
-  const is = (M && M.issues) || [];
+  const is = (index && index.issues) || [];
   if (!is.length) {
     el.hidden = true;
     el.innerHTML = '';
@@ -191,21 +192,21 @@ function renderChecks() {
     is
       .slice(0, 40)
       .map(i => {
-        const C = M.nodes.get(i.child),
-          P = M.nodes.get(i.parent);
+        const C = index.nodes.get(i.child),
+          P = index.nodes.get(i.parent);
         return (
           '<button class="row-btn" data-act="go" data-id="' +
           C.id +
           '" title="' +
-          esc(C.name + ' ' + fmtP(C.s) + ', parent ' + P.name + ' ' + fmtP(P.s)) +
+          esc(C.name + ' ' + formatDecimalYear(C.s) + ', parent ' + P.name + ' ' + formatDecimalYear(P.s)) +
           '" style="flex-direction:column;align-items:flex-start;gap:1px;height:auto;padding-top:4px;padding-bottom:4px"><span class="nm" style="white-space:normal">\u26a0 ' +
           esc(C.name) +
           ' <span style="color:var(--faint)">' +
-          esc(fmtP(C.s)) +
+          esc(formatDecimalYear(C.s)) +
           '</span></span><span class="sub" style="font-size:11.5px;color:var(--muted);white-space:normal">before parent ' +
           esc(P.name) +
           ' (' +
-          esc(fmtP(P.s)) +
+          esc(formatDecimalYear(P.s)) +
           ')</span></button>'
         );
       })
@@ -215,28 +216,28 @@ function renderChecks() {
 }
 function renderRail() {
   renderChecks();
-  const dated = S.nodes.filter(n => n.s != null).length;
+  const dated = state.nodes.filter(n => n.s != null).length;
   $('#stats').innerHTML =
     '<div><b>' +
-    S.nodes.length +
+    state.nodes.length +
     '</b><span>people</span></div><div><b>' +
     dated +
     '</b><span>dated</span></div><div><b>' +
-    S.events.length +
+    state.events.length +
     '</b><span>events</span></div>';
   const cnt = (key, id) =>
-    S.nodes.filter(n => n[key].includes(id)).length + S.events.filter(n => n[key].includes(id)).length;
+    state.nodes.filter(n => n[key].includes(id)).length + state.events.filter(n => n[key].includes(id)).length;
   /* A tag nobody uses any more is simply removed. */
   const used = new Set();
-  S.nodes.concat(S.events).forEach(x => (x.tags || []).forEach(t => used.add(t)));
-  if (S.tags.some(t => !used.has(t.id))) {
-    S.tags
+  state.nodes.concat(state.events).forEach(x => (x.tags || []).forEach(t => used.add(t)));
+  if (state.tags.some(t => !used.has(t.id))) {
+    state.tags
       .filter(t => !used.has(t.id))
       .forEach(t => {
-        M.tags.delete(t.id);
+        index.tags.delete(t.id);
         if (UI.fTag === t.id) UI.fTag = null;
       });
-    S.tags = S.tags.filter(t => used.has(t.id));
+    state.tags = state.tags.filter(t => used.has(t.id));
     save();
   }
   let h = '<h2>Circles</h2>';
@@ -281,14 +282,14 @@ function renderRail() {
       '" title="Rename, recolour or delete">&#9998;</button></div>'
     );
   };
-  h += S.circles.length
-    ? '<div class="res" style="max-height:none">' + S.circles.map(cRow).join('') + '</div>'
+  h += state.circles.length
+    ? '<div class="res" style="max-height:none">' + state.circles.map(cRow).join('') + '</div>'
     : '<div class="note">No circles yet.</div>';
   h +=
     '<div class="row"><input type="text" id="newCircle" placeholder="New circle" aria-label="New circle name" style="flex:1"><button class="btn sm" data-act="add-circle">Add</button></div>';
   $('#secCircles').innerHTML = h;
   const cats = {};
-  S.tags.forEach(t => {
+  state.tags.forEach(t => {
     (cats[t.cat || 'Other'] = cats[t.cat || 'Other'] || []).push(t);
   });
   let th = '<h2>Tags</h2>';
@@ -303,7 +304,7 @@ function renderRail() {
             '<button class="chip' +
             (UI.fTag === t.id ? ' on' : '') +
             '" style="--tc:' +
-            catColor(t.cat) +
+            tagCategoryColor(t.cat) +
             '" data-act="f-tag" data-id="' +
             t.id +
             '"><i></i>' +
@@ -315,24 +316,24 @@ function renderRail() {
         .join('') +
       '</div>';
   });
-  if (!S.tags.length) th += '<div class="note">Tags you add to a person show up here.</div>';
-  if (filtersOn()) th += '<button class="btn sm" data-act="clear-filters">Clear search and filters</button>';
+  if (!state.tags.length) th += '<div class="note">Tags you add to a person show up here.</div>';
+  if (filtersActive()) th += '<button class="btn sm" data-act="clear-filters">Clear search and filters</button>';
   $('#secTags').innerHTML = th;
   renderLegend();
-  renderResults();
+  renderSearchResults();
 }
-const ICO_FOLD =
+const ICON_FOLD =
   '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5 8h6" stroke="currentColor" stroke-width="1.5"/></svg>';
-const ICO_ONLY =
+const ICON_SHOW_ONLY =
   '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="8" r="2.2" fill="currentColor"/></svg>';
 /* The groups list: alphabetical inside each level of the nesting, filtered by the search box. A group that does not match is still listed, faded,
    when something inside it does, so you can see where the match sits. Returns the rows and how many groups matched. */
-function famListHTML() {
-  const fs = S.families,
+function groupListHtml() {
+  const fs = state.families,
     q = (UI.famQ || '').trim().toLowerCase(),
     kids = new Map();
   fs.forEach(f => {
-    const pr = M.famParent.get(f.id) || '';
+    const pr = index.famParent.get(f.id) || '';
     (kids.get(pr) || kids.set(pr, []).get(pr)).push(f);
   });
   kids.forEach(l =>
@@ -358,7 +359,7 @@ function famListHTML() {
   const walk = (pr, d) => {
     (kids.get(pr) || []).forEach(f => {
       if (!keep(f)) return;
-      const col = S.famCollapsed.includes(f.id),
+      const col = state.famCollapsed.includes(f.id),
         me = self(f);
       if (me) hits++;
       const tucked = !q && col ? nest(f) : 0;
@@ -386,7 +387,7 @@ function famListHTML() {
             '</span>'
           : '') +
         '<span class="ct">' +
-        M.fam.get(f.id).size +
+        index.fam.get(f.id).size +
         '</span></button>' +
         '<button class="icon fi' +
         (col ? ' on' : '') +
@@ -395,7 +396,7 @@ function famListHTML() {
         '" aria-label="Fold ' +
         esc(f.name) +
         ' into one name" title="Fold into one name">' +
-        ICO_FOLD +
+        ICON_FOLD +
         '</button>' +
         '<button class="icon fi' +
         (UI.famFocus === f.id ? ' on' : '') +
@@ -404,7 +405,7 @@ function famListHTML() {
         '" aria-label="Show only ' +
         esc(f.name) +
         '" title="Show only this group">' +
-        ICO_ONLY +
+        ICON_SHOW_ONLY +
         '</button>' +
         '<button class="icon fi" data-act="fam-edit" data-id="' +
         f.id +
@@ -418,29 +419,29 @@ function famListHTML() {
   if (q && !hits) rows = '<div class="note">No group matches &ldquo;' + esc(UI.famQ.trim()) + '&rdquo;.</div>';
   return { rows: rows, hits: hits };
 }
-function famCountText(h) {
+function groupCountText(matchCount) {
   const q = (UI.famQ || '').trim();
-  return q ? h + ' of ' + S.families.length + ' groups' : '';
+  return q ? matchCount + ' of ' + state.families.length + ' groups' : '';
 }
-function updateFamList() {
+function updateGroupList() {
   const list = $('#famList');
-  if (!list || !M || !M.fam) return;
-  const r = famListHTML();
+  if (!list || !index || !index.fam) return;
+  const r = groupListHtml();
   list.innerHTML = r.rows;
   list.scrollTop = 0;
   const c = $('#famCount');
-  if (c) c.textContent = famCountText(r.hits);
+  if (c) c.textContent = groupCountText(r.hits);
 }
-function renderFams() {
+function renderGroupsSection() {
   const el = $('#secFams');
-  if (!el || !M || !M.fam) return;
-  const fs = S.families;
+  if (!el || !index || !index.fam) return;
+  const fs = state.families;
   const old = $('#famList'),
     st = old ? old.scrollTop : 0,
     ae = document.activeElement,
     caret = ae && ae.id === 'famQ' ? [ae.selectionStart, ae.selectionEnd] : null;
-  const r = famListHTML();
-  const maxD = fs.reduce((m, f) => Math.max(m, M.famDepth.get(f.id) || 1), 0);
+  const r = groupListHtml();
+  const maxD = fs.reduce((m, f) => Math.max(m, index.famDepth.get(f.id) || 1), 0);
   let lv = '<option value="0">Show everyone</option>';
   for (let i = 1; i <= maxD; i++)
     lv +=
@@ -451,7 +452,7 @@ function renderFams() {
       ? '<input type="search" id="famQ" placeholder="Search groups" autocomplete="off" aria-label="Search groups" value="' +
         esc(UI.famQ || '') +
         '"><div class="note" id="famCount" style="margin:-2px 0 0">' +
-        famCountText(r.hits) +
+        groupCountText(r.hits) +
         '</div>' +
         '<div class="res fl" id="famList">' +
         r.rows +
@@ -473,14 +474,14 @@ function renderFams() {
     }
   }
 }
-function renderResults() {
+function renderSearchResults() {
   const el = $('#qres');
   if (!UI.q) {
     el.innerHTML = '';
     return;
   }
   const q = UI.q.toLowerCase();
-  const r = S.nodes.filter(n => n.name.toLowerCase().indexOf(q) >= 0).slice(0, 8);
+  const r = state.nodes.filter(n => n.name.toLowerCase().indexOf(q) >= 0).slice(0, 8);
   el.innerHTML =
     r
       .map(
@@ -490,7 +491,7 @@ function renderResults() {
           '"><span class="nm">' +
           esc(n.name) +
           '<br><small>' +
-          esc(ctxOf(n)) +
+          esc(placeInTreeText(n)) +
           '</small></span></button>'
       )
       .join('') + (r.length ? '' : '<div class="note">No match.</div>');
