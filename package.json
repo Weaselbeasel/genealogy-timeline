@@ -13,12 +13,12 @@
     "test:stress": "python3 tools/build.py && STRESS=1 node --test --test-concurrency=1 tests/*.test.js"
   },
   "devDependencies": {
-    "@eslint/js": "^9.39.5",
+    "@eslint/js": "^10.0.1",
     "@fontsource/ibm-plex-mono": "^5.3.0",
     "@fontsource/ibm-plex-sans": "^5.3.0",
     "@fontsource/instrument-serif": "^5.3.0",
-    "eslint": "^9.39.5",
-    "espree": "^10.4.0",
+    "eslint": "^10.16.0",
+    "espree": "^11.2.0",
     "globals": "^17.15.0",
     "playwright": "1.63.0",
     "prettier": "^3.10.1"

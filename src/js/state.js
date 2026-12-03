@@ -9,7 +9,7 @@ let saveBlocked = false;
 /** Reads the saved tree. If it is there but cannot be read, keeps a copy aside instead of letting the next save
     overwrite it. */
 function loadSaved() {
-  let raw = null;
+  let raw;
   try {
     raw = localStorage.getItem(STORAGE_KEYS.state);
   } catch (e) {

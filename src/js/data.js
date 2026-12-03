@@ -205,16 +205,17 @@ function unreadableHtml() {
     );
   return html`<h2>Saved data that could not be read</h2><div class="note">When the app opened, the tree saved in this browser could not be read, so it started without it. Download a copyto repair it or ask for help; it can then be loaded here.</div>${rows}`;
 }
+/** The tree as saved in this browser, as raw text. */
+function savedText() {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.state) || '';
+  } catch (e) {
+    return '';
+  }
+}
 /** Downloads an unreadable save (copyIndex -1 for the one still in place, which also lets saving start again). */
 function downloadUnreadable(copyIndex) {
-  let text = '';
-  if (copyIndex < 0) {
-    try {
-      text = localStorage.getItem(STORAGE_KEYS.state) || '';
-    } catch (e) {
-      text = '';
-    }
-  } else text = (readUnreadableCopies()[copyIndex] || {}).data || '';
+  const text = copyIndex < 0 ? savedText() : (readUnreadableCopies()[copyIndex] || {}).data || '';
   const name = datedFileName('genealogy-timeline-unreadable', 'txt');
   saveFile(name, text, TEXT_TYPE).then(result => {
     $('#dlgMsg').textContent = DOWNLOAD_MESSAGES[result](name);
