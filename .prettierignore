@@ -1,0 +1,8 @@
+index.html
+dist/
+node_modules/
+tests/fixtures/
+package-lock.json
+*.json
+*.md
+src/template.html
