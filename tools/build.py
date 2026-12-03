@@ -140,6 +140,18 @@ def build_app(template):
     return HEAD + page[:body_start] + '</head><body>\n' + page[body_start:] + '\n' + SW_REGISTER + '</body></html>\n'
 
 
+def artifact_page(template, data):
+    """The claude.ai page: a complete document with the example data built in. Fonts come from Google Fonts, which
+    claude.ai pages may load, and there is no offline cache, which claude.ai pages cannot use."""
+    page = seeded(template, data)
+    page = page.replace('<style>\n', '<style>\n:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}\n', 1)
+    page = page.replace('<meta name="claude:viewport-fit-sides" content="cover">\n', '')
+    body_start = page.index('<div id="app">')
+    head = ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">\n'
+            '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">\n')
+    return head + page[:body_start] + '</head><body>\n' + page[body_start:] + '\n</body></html>\n'
+
+
 def main():
     template = assembled_template()
     html = build_app(template)
@@ -151,7 +163,7 @@ def main():
     print('index.html  %d bytes   cache %s' % (len(html.encode('utf-8')), cache))
     if '--artifact' in sys.argv:
         bible = json.loads(read(project_path('tests', 'fixtures', 'bible-current.json')))
-        write(project_path('dist', 'artifact.html'), seeded(template, bible))
+        write(project_path('dist', 'artifact.html'), artifact_page(template, bible))
         print('dist/artifact.html written')
 
 
